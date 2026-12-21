@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cloud Nine Café — Angel Idle &amp; Diner Management</title>
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">☕</div>
+        <div>
+          <h1 id="headerCafeTitle">Cloud Nine Café</h1>
+          <div class="sub" id="headerSubtitle">Cozy Cloud Patio • Head Cloud Keeper</div>
+        </div>
+      </div>
+
+      <div class="currencies">
+        <div class="pill starlight" title="Primary currency earned by serving celestial guests">
+          <span>✨ Starlight</span>
+          <strong id="valStarlight">0</strong>
+          <small id="rateStarlight">(+0/s)</small>
+        </div>
+        <div class="pill serenity" title="Cozy ambiance & tips used for furniture and locations">
+          <span>💖 Serenity</span>
+          <strong id="valSerenity">0</strong>
+          <small id="rateSerenity">(+0/s)</small>
+        </div>
+        <div class="pill feathers" title="Permanent Prestige multiplier (+15% output per feather)">
+          <span>🪶 Feathers</span>
+          <strong id="valFeathers">0</strong>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span class="save-badge" id="saveStatus" title="Autosaves every 5 seconds and when closing tab">☁️ Autosaved</span>
+        <button class="btn-header" id="btnManualSave" title="Force save progress now">💾 Save</button>
+        <button class="btn-header primary" id="btnOpenCreator" title="Customize your Manager and Staff Angels">👑 Manager</button>
+        <button class="btn-header danger" id="btnResetGame" title="Reset progress (click twice to confirm)">🗑️ Reset</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace: Diner Dash Floor + Management Panel -->
+    <main class="workspace">
+      <!-- Left: 2.5D Diner Dash Café Canvas -->
+      <section class="stage-card">
+        <div class="stage-hud">
+          <div class="hud-left">
+            <span class="badge-pill location" id="hudLocation">☁️ Cozy Cloud Patio</span>
+            <span class="badge-pill combo" id="hudCombo">🔥 Combo x1.0</span>
+            <span class="badge-pill manager" id="hudManagerStatus">👑 Manager: At Podium (Queue: 0/6)</span>
+          </div>
+          <div class="hud-right">
+            <button class="btn-mini" id="btnClearQueue" title="Clear Manager's queued tasks">✖ Clear Queue</button>
+          </div>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="cafeCanvas" width="840" height="520"></canvas>
+        </div>
+
+        <div class="stage-hint">
+          <span>👑 <strong>Manual Tasks (Manager Only):</strong> Click waiting guests, ordering booths (<code>❗</code>), counter drinks, dirty dishes (<code>🍽️✨</code>), brewers (<code>+25% surge</code>), or drifting <code>🪶</code> wisps to queue your Manager.</span>
+          <span class="hint-auto">👼 Hired Staff Angels run autonomous tasks automatically.</span>
+        </div>
+      </section>
+
+      <!-- Right: 5-Tab Management & Incremental Panel -->
+      <aside class="panel-card">
+        <nav class="tabs" role="tablist">
+          <button class="tab-btn active" data-tab="machines">⚙️ Machines</button>
+          <button class="tab-btn" data-tab="furniture">🛋️ Furniture</button>
+          <button class="tab-btn" data-tab="staff">👼 Staff</button>
+          <button class="tab-btn" data-tab="locations">🏰 Locations</button>
+          <button class="tab-btn" data-tab="menu">📜 Menu</button>
+        </nav>
+
+        <div class="tab-body" id="tabContent"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Manager Creator & Staff Wardrobe Studio Modal -->
+  <div class="modal-backdrop hidden" id="creatorModal">
+    <div class="modal studio-modal">
+      <div class="modal-header">
+        <div>
+          <h2>👑 Manager Creator &amp; Staff Wardrobe</h2>
+          <p class="modal-sub">Design your Cloud Keeper and customize your autonomous Angel Baristas</p>
+        </div>
+        <button class="btn-close" id="btnCloseCreator" aria-label="Close">✕</button>
+      </div>
+
+      <div class="studio-grid">
+        <!-- Left: Live Character Preview -->
+        <div class="studio-preview">
+          <div class="target-switcher" id="studioTargetTabs"></div>
+          <canvas id="previewCanvas" width="240" height="270"></canvas>
+          <div class="preview-caption" id="previewCaption">Head Cloud Keeper</div>
+          <button class="btn-secondary full-w" id="btnSyncUniforms">✨ Match Outfit Colors to All Staff</button>
+        </div>
+
+        <!-- Right: Customization Controls -->
+        <div class="studio-controls" id="studioControls"></div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="modal-note">Changes apply immediately and persist through Celestial Ascension.</span>
+        <button class="btn-primary" id="btnDoneCreator">Save &amp; Return to Café ✨</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Offline Idle Welcome Back Modal -->
+  <div class="modal-backdrop hidden" id="offlineModal">
+    <div class="modal welcome-modal">
+      <div class="welcome-icon">🌅☕</div>
+      <h2>Welcome Back, <span id="offlineManagerName">Cloud Keeper</span>!</h2>
+      <p class="modal-sub" id="offlineDurationText">Your angels kept the espresso flowing while you were away.</p>
+      <div class="offline-stats">
+        <div class="stat-box">
+          <span>✨ Starlight Earned</span>
+          <strong id="offlineStarlight">+0</strong>
+        </div>
+        <div class="stat-box">
+          <span>💖 Serenity Earned</span>
+          <strong id="offlineSerenity">+0</strong>
+        </div>
+        <div class="stat-box">
+          <span>☕ Tables Served</span>
+          <strong id="offlineServed">0</strong>
+        </div>
+      </div>
+      <button class="btn-primary full-w" id="btnClaimOffline">Collect &amp; Resume Shift ✨</button>
+    </div>
+  </div>
+
+  <script src="./js/config.js"></script>
+  <script src="./js/game.js"></script>
+</body>
+</html>
