@@ -1244,6 +1244,20 @@
   const canvas = document.getElementById('cafeCanvas');
   const ctx = canvas.getContext('2d');
 
+  function shadeHexColor(hex, percent) {
+    if (!hex || hex[0] !== '#' || (hex.length !== 7 && hex.length !== 4)) return '#cbd5e1';
+    let full = hex;
+    if (hex.length === 4) {
+      full = '#' + hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3];
+    }
+    const num = parseInt(full.slice(1), 16);
+    const amt = Math.round(2.55 * percent);
+    const r = Math.min(255, Math.max(0, (num >> 16) + amt));
+    const g = Math.min(255, Math.max(0, ((num >> 8) & 0x00ff) + amt));
+    const b = Math.min(255, Math.max(0, (num & 0x0000ff) + amt));
+    return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+  }
+
   function drawChibiCharacter(targetCtx, x, y, look, opts) {
     const scale = (opts && opts.scale) || 1;
     const hop = (opts && opts.hop) || 0;
@@ -1260,13 +1274,18 @@
       return;
     }
 
-    // Soft ground shadow
+    const hairStyle = look.hairStyle || 'Fluffy Bob';
+    const hairFill = look.hairColor || '#fef08a';
+    const hairStroke = shadeHexColor(hairFill, -22);
+    const hasBun = hairStyle === 'Cloud Bun';
+
+    // 1. Soft Ground Shadow
     targetCtx.fillStyle = 'rgba(59, 45, 74, 0.16)';
     targetCtx.beginPath();
     targetCtx.ellipse(0, 4, 20, 7, 0, 0, Math.PI * 2);
     targetCtx.fill();
 
-    // Wings
+    // 2. Angel Wings (Behind hair & body)
     targetCtx.fillStyle = '#ffffff';
     targetCtx.strokeStyle = '#ddd6fe';
     targetCtx.lineWidth = 2;
@@ -1276,9 +1295,69 @@
       targetCtx.ellipse(dir * (wingSpan * 0.65), -28, wingSpan * 0.55, 11, dir * -0.35, 0, Math.PI * 2);
       targetCtx.fill();
       targetCtx.stroke();
+      if (look.wings === 'Seraph Tri-Wing') {
+        targetCtx.beginPath();
+        targetCtx.ellipse(dir * (wingSpan * 0.52), -20, wingSpan * 0.42, 8, dir * -0.15, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+      }
     });
 
-    // Dress / Café Apron Outfit
+    // 3. Back Hair Layer (Rendered behind torso & head so it never clips across face/outfit)
+    targetCtx.fillStyle = hairFill;
+    targetCtx.strokeStyle = hairStroke;
+    targetCtx.lineWidth = 1.6;
+
+    if (hairStyle === 'Long Waves') {
+      // Flowing back curtain reaching waist behind shoulders
+      targetCtx.beginPath();
+      targetCtx.moveTo(-17, -50);
+      targetCtx.bezierCurveTo(-24, -36, -25, -20, -20, -11);
+      targetCtx.quadraticCurveTo(-10, -8, 0, -11);
+      targetCtx.quadraticCurveTo(10, -8, 20, -11);
+      targetCtx.bezierCurveTo(25, -20, 24, -36, 17, -50);
+      targetCtx.closePath();
+      targetCtx.fill();
+      targetCtx.stroke();
+    } else if (hairStyle === 'Twin Curls') {
+      // Bouncy twin spiral curls anchored behind the ears/shoulders
+      [-1, 1].forEach((dir) => {
+        targetCtx.beginPath();
+        targetCtx.ellipse(dir * 18.5, -42, 6.5, 9, dir * 0.22, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+
+        targetCtx.beginPath();
+        targetCtx.ellipse(dir * 20, -31, 6, 8.5, dir * 0.12, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+      });
+    } else if (hairStyle === 'Fluffy Bob') {
+      // Rounded voluminous back-bob silhouette hugging the lower head
+      targetCtx.beginPath();
+      targetCtx.arc(0, -47, 19.5, Math.PI * 0.12, Math.PI * 0.88);
+      targetCtx.quadraticCurveTo(-21, -35, -18, -48);
+      targetCtx.arc(0, -49, 18.5, Math.PI, 0);
+      targetCtx.quadraticCurveTo(21, -35, 18, -48);
+      targetCtx.closePath();
+      targetCtx.fill();
+      targetCtx.stroke();
+    } else if (hairStyle === 'Cloud Bun') {
+      // Soft 3-puff cloud bun perched cleanly on top of the crown
+      targetCtx.beginPath();
+      targetCtx.arc(-5.5, -66.5, 5.5, 0, Math.PI * 2);
+      targetCtx.arc(5.5, -66.5, 5.5, 0, Math.PI * 2);
+      targetCtx.arc(0, -69.5, 6.8, 0, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.stroke();
+    } else {
+      // Short Crop: neat tapered back nape
+      targetCtx.beginPath();
+      targetCtx.arc(0, -48, 17.5, Math.PI * 0.85, Math.PI * 2.15);
+      targetCtx.fill();
+    }
+
+    // 4. Dress / Café Apron Outfit
     targetCtx.fillStyle = look.outfitColor || '#f472b6';
     targetCtx.beginPath();
     targetCtx.moveTo(-15, -10);
@@ -1294,76 +1373,195 @@
     targetCtx.roundRect(-9, -29, 18, 17, 4);
     targetCtx.fill();
 
-    // Head
+    // 5. Head
     targetCtx.fillStyle = look.skin || '#ffe7d6';
     targetCtx.beginPath();
     targetCtx.arc(0, -47, 16, 0, Math.PI * 2);
     targetCtx.fill();
 
-    // Hair
-    targetCtx.fillStyle = look.hairColor || '#fef08a';
-    targetCtx.beginPath();
-    targetCtx.arc(0, -50, 17, Math.PI * 0.92, Math.PI * 2.08);
-    if (look.hairStyle === 'Twin Curls' || look.hairStyle === 'Long Waves') {
-      targetCtx.ellipse(-15, -40, 6, 13, 0.2, 0, Math.PI * 2);
-      targetCtx.ellipse(15, -40, 6, 13, -0.2, 0, Math.PI * 2);
-    } else if (look.hairStyle === 'Cloud Bun') {
-      targetCtx.arc(0, -68, 8, 0, Math.PI * 2);
-    }
-    targetCtx.fill();
-
-    // Eyes & Cheeks
+    // 6. Facial Features (Eyes, Blush, Mouth)
     targetCtx.fillStyle = '#3b2d4a';
-    targetCtx.beginPath();
-    targetCtx.arc(-5.5, -46, 2.2, 0, Math.PI * 2);
-    if (look.expression === 'Wink & Sparkle') {
-      targetCtx.fillRect(3.5, -47, 5, 2);
+    if (look.expression === 'Cozy Calm') {
+      targetCtx.strokeStyle = '#3b2d4a';
+      targetCtx.lineWidth = 1.8;
+      targetCtx.beginPath();
+      targetCtx.arc(-5.5, -46, 2.6, 0.1 * Math.PI, 0.9 * Math.PI);
+      targetCtx.stroke();
+      targetCtx.beginPath();
+      targetCtx.arc(5.5, -46, 2.6, 0.1 * Math.PI, 0.9 * Math.PI);
+      targetCtx.stroke();
     } else {
-      targetCtx.arc(5.5, -46, 2.2, 0, Math.PI * 2);
+      targetCtx.beginPath();
+      targetCtx.arc(-5.5, -46, 2.2, 0, Math.PI * 2);
+      if (look.expression === 'Wink & Sparkle') {
+        targetCtx.fillRect(3.5, -47, 5, 2);
+      } else {
+        targetCtx.arc(5.5, -46, 2.2, 0, Math.PI * 2);
+      }
+      targetCtx.fill();
     }
-    targetCtx.fill();
 
+    // Rosy cheeks
     targetCtx.fillStyle = 'rgba(244, 114, 182, 0.45)';
     targetCtx.beginPath();
     targetCtx.arc(-9, -42, 3, 0, Math.PI * 2);
     targetCtx.arc(9, -42, 3, 0, Math.PI * 2);
     targetCtx.fill();
 
-    // Smile
+    // Mouth
     targetCtx.strokeStyle = '#3b2d4a';
     targetCtx.lineWidth = 1.6;
     targetCtx.beginPath();
-    targetCtx.arc(0, -42, 3.5, 0.15 * Math.PI, 0.85 * Math.PI);
+    if (look.expression === 'Determined') {
+      targetCtx.moveTo(-3, -41);
+      targetCtx.lineTo(3, -41);
+    } else {
+      targetCtx.arc(0, -42, 3.5, 0.15 * Math.PI, 0.85 * Math.PI);
+    }
     targetCtx.stroke();
 
-    // Headwear
+    // 7. Front Hair Cap, Bangs & Side-Framing Locks (Strictly above eyes at y=-46)
+    targetCtx.fillStyle = hairFill;
+    targetCtx.strokeStyle = hairStroke;
+    targetCtx.lineWidth = 1.4;
+
+    // Sculpted crown & scalloped bangs resting cleanly on the forehead (lowest tip y = -49.5)
+    targetCtx.beginPath();
+    targetCtx.arc(0, -49, 17, Math.PI * 1.02, Math.PI * 1.98);
+    targetCtx.quadraticCurveTo(13, -49.5, 8.5, -52.5);
+    targetCtx.quadraticCurveTo(4.5, -49.5, 0, -52.5);
+    targetCtx.quadraticCurveTo(-4.5, -49.5, -8.5, -52.5);
+    targetCtx.quadraticCurveTo(-13, -49.5, -17, -49);
+    targetCtx.closePath();
+    targetCtx.fill();
+    targetCtx.stroke();
+
+    if (hairStyle === 'Fluffy Bob') {
+      // Inward-curled cheek-framing bob tips outside the face contour
+      [-1, 1].forEach((dir) => {
+        targetCtx.beginPath();
+        targetCtx.moveTo(dir * 15.5, -51);
+        targetCtx.quadraticCurveTo(dir * 20.5, -42, dir * 14, -34);
+        targetCtx.quadraticCurveTo(dir * 12.5, -41, dir * 14.5, -49);
+        targetCtx.closePath();
+        targetCtx.fill();
+        targetCtx.stroke();
+      });
+    } else if (hairStyle === 'Long Waves') {
+      // Slender face-framing front locks draping down past the collar outside the apron
+      [-1, 1].forEach((dir) => {
+        targetCtx.beginPath();
+        targetCtx.moveTo(dir * 15, -51);
+        targetCtx.quadraticCurveTo(dir * 19.5, -36, dir * 15.5, -20);
+        targetCtx.quadraticCurveTo(dir * 12.5, -34, dir * 14, -49);
+        targetCtx.closePath();
+        targetCtx.fill();
+        targetCtx.stroke();
+      });
+    } else if (hairStyle === 'Short Crop') {
+      // Neat tapered sideburns tucked beside the temples
+      [-1, 1].forEach((dir) => {
+        targetCtx.beginPath();
+        targetCtx.moveTo(dir * 15.5, -51);
+        targetCtx.lineTo(dir * 17.5, -43);
+        targetCtx.lineTo(dir * 14.5, -43);
+        targetCtx.closePath();
+        targetCtx.fill();
+      });
+    }
+
+    // 8. Headwear (Adjusted cleanly so it never clips through Cloud Bun or bangs)
     if (look.headwear === 'Mini Crown') {
+      const crownY = hasBun ? -59.5 : -63;
+      const crownScale = hasBun ? 0.85 : 1;
+      targetCtx.save();
+      targetCtx.translate(0, crownY);
+      targetCtx.scale(crownScale, crownScale);
       targetCtx.fillStyle = '#fbbf24';
+      targetCtx.strokeStyle = '#b45309';
+      targetCtx.lineWidth = 1.2;
       targetCtx.beginPath();
-      targetCtx.moveTo(-7, -63);
-      targetCtx.lineTo(-4, -71);
-      targetCtx.lineTo(0, -65);
-      targetCtx.lineTo(4, -71);
-      targetCtx.lineTo(7, -63);
+      targetCtx.moveTo(-7, 0);
+      targetCtx.lineTo(-4.5, -8);
+      targetCtx.lineTo(0, -2.5);
+      targetCtx.lineTo(4.5, -8);
+      targetCtx.lineTo(7, 0);
       targetCtx.closePath();
       targetCtx.fill();
+      targetCtx.stroke();
+      targetCtx.restore();
     } else if (look.headwear === 'Ribbon Bow') {
+      // Placed at the base of the bun when Cloud Bun is active, or on the crown otherwise
+      const bowY = hasBun ? -61 : -63.5;
       targetCtx.fillStyle = '#ec4899';
+      targetCtx.strokeStyle = '#9d174d';
+      targetCtx.lineWidth = 1.1;
       targetCtx.beginPath();
-      targetCtx.ellipse(-6, -63, 5, 3, -0.3, 0, Math.PI * 2);
-      targetCtx.ellipse(6, -63, 5, 3, 0.3, 0, Math.PI * 2);
+      targetCtx.ellipse(-5.5, bowY, 5, 3, -0.25, 0, Math.PI * 2);
+      targetCtx.ellipse(5.5, bowY, 5, 3, 0.25, 0, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.stroke();
+      targetCtx.beginPath();
+      targetCtx.arc(0, bowY, 2.2, 0, Math.PI * 2);
       targetCtx.fill();
     } else if (look.headwear === 'Café Visor') {
       targetCtx.fillStyle = '#ffffff';
-      targetCtx.fillRect(-13, -60, 26, 5);
+      targetCtx.strokeStyle = '#cbd5e1';
+      targetCtx.lineWidth = 1.2;
+      targetCtx.beginPath();
+      targetCtx.roundRect(-14.5, -58.5, 29, 5, 2.5);
+      targetCtx.fill();
+      targetCtx.stroke();
+    } else if (look.headwear === 'Star Clip') {
+      // Cute golden star hairpin clipped cleanly on the left temple fringe
+      targetCtx.save();
+      targetCtx.translate(-11.5, -54.5);
+      targetCtx.fillStyle = '#fde047';
+      targetCtx.strokeStyle = '#d97706';
+      targetCtx.lineWidth = 1;
+      targetCtx.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const outerA = (i * 2 * Math.PI) / 5 - Math.PI / 2;
+        const innerA = outerA + Math.PI / 5;
+        const ox = Math.cos(outerA) * 4.5;
+        const oy = Math.sin(outerA) * 4.5;
+        const ix = Math.cos(innerA) * 2;
+        const iy = Math.sin(innerA) * 2;
+        if (i === 0) targetCtx.moveTo(ox, oy);
+        else targetCtx.lineTo(ox, oy);
+        targetCtx.lineTo(ix, iy);
+      }
+      targetCtx.closePath();
+      targetCtx.fill();
+      targetCtx.stroke();
+      targetCtx.restore();
     }
 
-    // Floating Halo
-    targetCtx.strokeStyle = look.halo === 'Starry Halo' ? '#38bdf8' : '#fbbf24';
-    targetCtx.lineWidth = 2.6;
+    // 9. Floating Halo (Lifted slightly when Cloud Bun is active so it never clips the bun)
+    const haloY = hasBun ? -81 : -76;
+    targetCtx.strokeStyle = look.halo === 'Starry Halo' ? '#38bdf8' : look.halo === 'Heart Halo' ? '#f472b6' : '#fbbf24';
+    targetCtx.lineWidth = 2.5;
     targetCtx.beginPath();
-    targetCtx.ellipse(0, -76, 12, 4, 0, 0, Math.PI * 2);
+    targetCtx.ellipse(0, haloY, 12, 3.8, 0, 0, Math.PI * 2);
     targetCtx.stroke();
+
+    if (look.halo === 'Double Ring') {
+      targetCtx.lineWidth = 1.6;
+      targetCtx.beginPath();
+      targetCtx.ellipse(0, haloY - 4, 9, 2.8, 0, 0, Math.PI * 2);
+      targetCtx.stroke();
+    } else if (look.halo === 'Starry Halo') {
+      targetCtx.fillStyle = '#fde047';
+      targetCtx.beginPath();
+      targetCtx.arc(-13, haloY, 2.2, 0, Math.PI * 2);
+      targetCtx.arc(13, haloY, 2.2, 0, Math.PI * 2);
+      targetCtx.fill();
+    } else if (look.halo === 'Heart Halo') {
+      targetCtx.fillStyle = '#ec4899';
+      targetCtx.beginPath();
+      targetCtx.arc(0, haloY - 3, 2.4, 0, Math.PI * 2);
+      targetCtx.fill();
+    }
 
     targetCtx.restore();
   }
