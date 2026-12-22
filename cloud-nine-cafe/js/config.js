@@ -10,7 +10,7 @@
  */
 
 window.MASTER_CONFIG = {
-  version: '1.4.0-github',
+  version: '1.5.0-bakery',
   saveKey: 'cloudNineCafe_master_v1',
   autosaveIntervalMs: 5000,
   maxOfflineSeconds: 86400, // 24 hours offline idle cap
@@ -39,13 +39,15 @@ window.MASTER_ART_MANIFEST = {
   angel_sora:      { src: null, w: 96, h: 112, label: 'Staff Angel: Sora' },
   angel_aurelia:   { src: null, w: 96, h: 112, label: 'Staff Angel: Aurelia' },
 
-  // Diner Dash Stations & Furniture
-  booth_empty:     { src: null, w: 120, h: 90, label: 'Empty Diner Booth' },
-  booth_dirty:     { src: null, w: 120, h: 90, label: 'Booth with Dirty Dishes' },
-  host_podium:     { src: null, w: 72,  h: 92, label: 'Host Podium' },
-  dish_tub:        { src: null, w: 76,  h: 82, label: 'Crystal Bussing Station' },
+  // Bakery & Café Stations
+  menu_board:      { src: null, w: 206, h: 102, label: 'Wall Menu Board' },
+  bakery_counter:  { src: null, w: 98,  h: 52,  label: 'Half-Height Bakery Order Counter' },
+  pastry_case:     { src: null, w: 110, h: 58,  label: 'Glass Baked Goods Display Case' },
+  booth_empty:     { src: null, w: 120, h: 90,  label: 'Empty Diner Booth' },
+  booth_dirty:     { src: null, w: 120, h: 90,  label: 'Booth with Dirty Dishes' },
+  dish_tub:        { src: null, w: 76,  h: 82,  label: 'Crystal Bussing Station' },
 
-  // Coffee Machines (64 x 64)
+  // Coffee Machines on Backwall Counter (64 x 64)
   machine_drip:    { src: null, w: 64, h: 64, label: 'Cloud Drip Brewer' },
   machine_espresso:{ src: null, w: 64, h: 64, label: 'Halo Espresso Press' },
   machine_steamer: { src: null, w: 64, h: 64, label: 'Starlight Steamer' },
@@ -53,7 +55,7 @@ window.MASTER_ART_MANIFEST = {
   machine_foam:    { src: null, w: 64, h: 64, label: 'Cherubim Foam Crafter' },
   machine_nectar:  { src: null, w: 64, h: 64, label: 'Celestial Nectar Reactor' },
 
-  // Signature Drinks (40 x 40)
+  // Signature Drinks & Bakery Menu Choices (40 x 40)
   drink_latte:     { src: null, w: 40, h: 40, label: 'Cloud Latte' },
   drink_cappuccino:{ src: null, w: 40, h: 40, label: 'Halo Cappuccino' },
   drink_matcha:    { src: null, w: 40, h: 40, label: 'Starlight Matcha' },
@@ -82,7 +84,7 @@ window.GAME_DATA = {
       floorA: '#fffbeb',
       floorB: '#fef3c7',
       wallColor: '#f5d0fe',
-      desc: 'A sunlit starter terrace floating on soft cumulus clouds.'
+      desc: 'A sunlit starter bakery-café floating on soft cumulus clouds.'
     },
     {
       id: 'conservatory',
@@ -98,7 +100,7 @@ window.GAME_DATA = {
       floorA: '#eef2ff',
       floorB: '#e0e7ff',
       wallColor: '#c7d2fe',
-      desc: 'Glass-domed botanical café bathed in shimmering twilight.'
+      desc: 'Glass-domed botanical bakery bathed in shimmering twilight.'
     },
     {
       id: 'sanctuary',
@@ -114,7 +116,7 @@ window.GAME_DATA = {
       floorA: '#fff7ed',
       floorB: '#ffedd5',
       wallColor: '#fde68a',
-      desc: 'Marble colonnades, golden waterfalls, and warm morning rays.'
+      desc: 'Marble colonnades, golden pastry cases, and warm morning rays.'
     },
     {
       id: 'palace',
@@ -157,7 +159,7 @@ window.GAME_DATA = {
       baseStarlight: 11,
       brewSpeedBonus: 0.05,
       initialLevel: 0,
-      desc: 'High-pressure golden shots that speed up the counter line.'
+      desc: 'High-pressure golden shots on the backwall counter.'
     },
     {
       id: 'steamer',
@@ -222,14 +224,14 @@ window.GAME_DATA = {
     },
     {
       id: 'podium',
-      name: 'Host Podium Bell',
-      icon: '🛎️',
+      name: 'Bakery Pastry Case Tier',
+      icon: '🥐',
       baseCost: 85,
       costScale: 1.55,
       maxLevel: 15,
       serenityPerSec: 3.5,
       patienceBonus: 0.06,
-      desc: 'Soothing chimes increase guest patience and welcome Serenity.'
+      desc: 'Stocks the glass bakery case with fresh celestial pastries.'
     },
     {
       id: 'dishtub',
@@ -278,13 +280,13 @@ window.GAME_DATA = {
     {
       id: 'pip',
       defaultName: 'Pip',
-      title: 'Junior Cloud Runner',
+      title: 'Bakery Counter Cashier',
       spriteKey: 'angel_pip',
       baseCost: 50,
       costScale: 1.52,
       speed: 145,
       offlinePct: 12,
-      desc: 'Eager little angel who autonomously seats guests and runs orders.'
+      desc: 'Eager little angel who greets guests at the bakery counter.'
     },
     {
       id: 'mina',
@@ -295,7 +297,7 @@ window.GAME_DATA = {
       costScale: 1.56,
       speed: 175,
       offlinePct: 16,
-      desc: 'Graceful barista who keeps counter drinks flowing smoothly.'
+      desc: 'Graceful barista who runs drinks from the backwall counter.'
     },
     {
       id: 'sora',
@@ -346,9 +348,9 @@ window.GAME_DATA = {
 
   drinks: [
     { id: 'latte',      name: 'Cloud Latte',      icon: '☕', spriteKey: 'drink_latte',      baseVal: 12,  unlockCost: 0,    upgradeCost: 45 },
-    { id: 'cappuccino', name: 'Halo Cappuccino',  icon: '🍩', spriteKey: 'drink_cappuccino', baseVal: 28,  unlockCost: 180,  upgradeCost: 160 },
+    { id: 'cappuccino', name: 'Halo Cappuccino',  icon: '🥐', spriteKey: 'drink_cappuccino', baseVal: 28,  unlockCost: 180,  upgradeCost: 160 },
     { id: 'matcha',     name: 'Starlight Matcha', icon: '🍵', spriteKey: 'drink_matcha',     baseVal: 65,  unlockCost: 850,  upgradeCost: 620 },
-    { id: 'mocha',      name: 'Seraphim Mocha',   icon: '🍫', spriteKey: 'drink_mocha',      baseVal: 155, unlockCost: 4200, upgradeCost: 2600 },
+    { id: 'mocha',      name: 'Seraphim Mocha',   icon: '🍰', spriteKey: 'drink_mocha',      baseVal: 155, unlockCost: 4200, upgradeCost: 2600 },
     { id: 'frappe',     name: 'Ambrosia Frappé',  icon: '🍨', spriteKey: 'drink_frappe',     baseVal: 390, unlockCost: 19000,upgradeCost: 11000 }
   ],
 
@@ -359,7 +361,7 @@ window.GAME_DATA = {
   ],
 
   creatorOptions: {
-    titles: ['Head Cloud Keeper', 'Starlight Barista', 'Archangel of Espresso', 'Cozy Café Founder', 'Celestial Host'],
+    titles: ['Head Cloud Keeper', 'Starlight Baker', 'Archangel of Espresso', 'Cozy Café Founder', 'Celestial Host'],
     perks: [
       { id: 'hospitality', name: '💖 Warm Hospitality (+20% Serenity)', starMult: 1.0, serMult: 1.2, speedMult: 1.0 },
       { id: 'maestro',     name: '✨ Caffeine Maestro (+20% Starlight)', starMult: 1.2, serMult: 1.0, speedMult: 1.0 },
@@ -368,7 +370,7 @@ window.GAME_DATA = {
     ],
     roles: [
       { id: 'all',     name: 'All-Rounder' },
-      { id: 'greeter', name: 'Host & Greeter' },
+      { id: 'greeter', name: 'Bakery Counter' },
       { id: 'runner',  name: 'Express Runner' },
       { id: 'busser',  name: 'Busser & Closer' }
     ],

@@ -1,7 +1,10 @@
 /**
- * CLOUD NINE CAFÉ — CORE GAME ENGINE & 2.5D DINER DASH SIMULATION
- * Includes Aisle Waypoint Navigation so the Manager and Staff Angels always
- * fly cleanly around diner booths rather than over them.
+ * CLOUD NINE CAFÉ — CORE GAME ENGINE & 2.5D BAKERY / CAFÉ SIMULATION
+ * - Left-side queue leads to a half-height bakery counter + glass baked goods case,
+ *   backed by a live chalkboard Menu Board displaying unlocked player choices.
+ * - Coffee machines sit on a counter against the back wall.
+ * - NPCs enter on the left, stop at the bakery counter to order, then walk around
+ *   the booths to sit down and enjoy their order.
  */
 (function () {
   'use strict';
@@ -295,10 +298,16 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. FLOOR GEOMETRY & AISLE WAYPOINT NAVIGATION (Fly Around Tables, Never Over)
+  // 5. BAKERY & CAFÉ FLOOR GEOMETRY + AISLE WAYPOINT PATHFINDING
   // ---------------------------------------------------------------------------
-  const PODIUM_POS = { x: 126, y: 222 };
-  const DISHTUB_POS = { x: 768, y: 162 };
+  // Bakery counter on the left (half-height counter x:20..118 + pastry case x:118..228, y:168..218)
+  const BAKERY_COUNTER_SPOT = { x: 70, y: 162 }; // Barista standing spot behind half-height counter
+  const QUEUE_X = 68;
+  const QUEUE_FRONT_Y = 258;
+  const QUEUE_SPACING = 54;
+  const ENTRANCE_POS = { x: 68, y: 506 };
+
+  const DISHTUB_POS = { x: 774, y: 156 };
   const BOOTH_COORDS = [
     { id: 0, num: 1, x: 280, y: 278 },
     { id: 1, num: 2, x: 465, y: 278 },
@@ -307,48 +316,60 @@
     { id: 4, num: 5, x: 465, y: 418 },
     { id: 5, num: 6, x: 650, y: 418 }
   ];
+  // Drink coaster slots along the front of the backwall counter (y = 156)
   const COUNTER_SLOTS = [
-    { x: 245, y: 166 },
-    { x: 325, y: 166 },
-    { x: 405, y: 166 },
-    { x: 485, y: 166 },
-    { x: 565, y: 166 },
-    { x: 645, y: 166 }
+    { x: 275, y: 156 },
+    { x: 350, y: 156 },
+    { x: 425, y: 156 },
+    { x: 500, y: 156 },
+    { x: 575, y: 156 },
+    { x: 650, y: 156 }
   ];
 
-  // Padded obstacle boxes around every booth footprint so sprites never overlap tables
-  const BOOTH_OBSTACLES = BOOTH_COORDS.map((b) => ({
-    id: b.id,
-    minX: b.x - 58,
-    maxX: b.x + 58,
-    minY: b.y - 36,
-    maxY: b.y + 38
-  }));
+  // Solid floor obstacles: all 6 diner booths + the half-height bakery counter & pastry case
+  const FLOOR_OBSTACLES = [
+    { kind: 'bakery', minX: 16, maxX: 232, minY: 168, maxY: 222 },
+    ...BOOTH_COORDS.map((b) => ({
+      kind: 'booth',
+      id: b.id,
+      minX: b.x - 58,
+      maxX: b.x + 58,
+      minY: b.y - 36,
+      maxY: b.y + 38
+    }))
+  ];
 
-  // Aisle intersection nodes forming a clean grid around all 6 diner booths
-  const AISLE_X = [186, 372, 558, 742];
-  const AISLE_Y = [212, 349, 482];
+  // Collision-free aisle intersection grid around the bakery counter and all 6 booths
+  const AISLE_X = [146, 246, 372, 558, 742];
+  const AISLE_Y = [162, 232, 349, 482];
   const AISLE_NODES = [];
   AISLE_Y.forEach((ay) => {
     AISLE_X.forEach((ax) => {
-      AISLE_NODES.push({ x: ax, y: ay });
+      // Skip points that fall inside any obstacle
+      if (!FLOOR_OBSTACLES.some((box) => ax > box.minX && ax < box.maxX && ay > box.minY && ay < box.maxY)) {
+        AISLE_NODES.push({ x: ax, y: ay });
+      }
     });
   });
-  // Connector nodes near Host Podium, Queue, and Crystal Dish Tub
-  AISLE_NODES.push({ x: 146, y: 222 }, { x: 146, y: 349 }, { x: 742, y: 184 });
+  // Extra service nodes behind the bakery counter, in front of the queue, and at the dish tub
+  AISLE_NODES.push(
+    { x: 70, y: 162 },
+    { x: 112, y: 248 },
+    { x: 146, y: 278 },
+    { x: 146, y: 418 }
+  );
 
   function isPointInBox(px, py, box) {
     return px > box.minX && px < box.maxX && py > box.minY && py < box.maxY;
   }
 
-  function isPointInsideAnyBooth(px, py) {
-    return BOOTH_OBSTACLES.some((box) => isPointInBox(px, py, box));
+  function isPointInsideAnyObstacle(px, py) {
+    return FLOOR_OBSTACLES.some((box) => isPointInBox(px, py, box));
   }
 
-  // Push any point that falls inside a booth box out to its nearest aisle edge
   function sanitizeTargetPoint(tx, ty) {
-    for (let i = 0; i < BOOTH_OBSTACLES.length; i++) {
-      const box = BOOTH_OBSTACLES[i];
+    for (let i = 0; i < FLOOR_OBSTACLES.length; i++) {
+      const box = FLOOR_OBSTACLES[i];
       if (isPointInBox(tx, ty, box)) {
         const dLeft = Math.abs(tx - (box.minX - 6));
         const dRight = Math.abs(box.maxX + 6 - tx);
@@ -364,9 +385,7 @@
     return { x: tx, y: ty };
   }
 
-  // Liang-Barsky segment-vs-AABB intersection check
   function segmentIntersectsBox(x1, y1, x2, y2, box) {
-    // Allow escaping if the starting point is already slightly inside the box
     if (isPointInBox(x1, y1, box) && !isPointInBox(x2, y2, box)) {
       return false;
     }
@@ -394,19 +413,18 @@
     return t0 <= t1;
   }
 
-  function segmentIntersectsAnyBooth(x1, y1, x2, y2) {
-    for (let i = 0; i < BOOTH_OBSTACLES.length; i++) {
-      if (segmentIntersectsBox(x1, y1, x2, y2, BOOTH_OBSTACLES[i])) {
+  function segmentIntersectsAnyObstacle(x1, y1, x2, y2) {
+    for (let i = 0; i < FLOOR_OBSTACLES.length; i++) {
+      if (segmentIntersectsBox(x1, y1, x2, y2, FLOOR_OBSTACLES[i])) {
         return true;
       }
     }
     return false;
   }
 
-  // Compute collision-free waypoint path around all tables using Dijkstra + string-pulling
   function computePathPoints(startX, startY, rawGoalX, rawGoalY) {
     const goal = sanitizeTargetPoint(rawGoalX, rawGoalY);
-    if (!segmentIntersectsAnyBooth(startX, startY, goal.x, goal.y)) {
+    if (!segmentIntersectsAnyObstacle(startX, startY, goal.x, goal.y)) {
       return [goal];
     }
 
@@ -434,7 +452,7 @@
 
       for (let v = 0; v < n; v++) {
         if (visited[v] || u === v) continue;
-        if (!segmentIntersectsAnyBooth(nodes[u].x, nodes[u].y, nodes[v].x, nodes[v].y)) {
+        if (!segmentIntersectsAnyObstacle(nodes[u].x, nodes[u].y, nodes[v].x, nodes[v].y)) {
           const w = Math.hypot(nodes[v].x - nodes[u].x, nodes[v].y - nodes[u].y);
           if (dist[u] + w < dist[v]) {
             dist[v] = dist[u] + w;
@@ -456,13 +474,13 @@
     }
     rawPath.reverse();
 
-    // String-pulling smoothing: skip redundant intermediate aisle nodes when sightline is clear
+    // String-pulling smoothing
     const smoothed = [];
     let anchorIdx = 0;
     while (anchorIdx < rawPath.length - 1) {
       let furthest = anchorIdx + 1;
       for (let test = rawPath.length - 1; test > anchorIdx + 1; test--) {
-        if (!segmentIntersectsAnyBooth(rawPath[anchorIdx].x, rawPath[anchorIdx].y, rawPath[test].x, rawPath[test].y)) {
+        if (!segmentIntersectsAnyObstacle(rawPath[anchorIdx].x, rawPath[anchorIdx].y, rawPath[test].x, rawPath[test].y)) {
           furthest = test;
           break;
         }
@@ -474,7 +492,6 @@
     return smoothed;
   }
 
-  // Pick the closest table-side aisle standing spot (left or right of the booth table)
   function getBoothStandPoint(booth, fromX, fromY) {
     const leftStand = { x: booth.x - 66, y: booth.y };
     const rightStand = { x: booth.x + 66, y: booth.y };
@@ -496,11 +513,9 @@
     return pathLen(fromX, fromY, pathLeft) <= pathLen(fromX, fromY, pathRight) ? leftStand : rightStand;
   }
 
-  // Move an actor along collision-free aisle waypoints around the tables
   function moveAroundTables(actor, tx, ty, speed, dt) {
     const safeGoal = sanitizeTargetPoint(tx, ty);
 
-    // Recompute path if goal changed or no path cached
     if (
       !actor._navGoal ||
       Math.hypot(actor._navGoal.x - safeGoal.x, actor._navGoal.y - safeGoal.y) > 4 ||
@@ -541,20 +556,20 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 6. DINER DASH FLOOR SIMULATION (Manager Manual Queue + Autonomous Staff)
+  // 6. BAKERY-TO-BOOTH SIMULATION (Manager Manual Queue + Autonomous Staff)
   // ---------------------------------------------------------------------------
   const sim = {
     booths: BOOTH_COORDS.map((b) => ({
       ...b,
-      status: 'empty', // empty | ordering | waitingDrink | sipping | dirty
+      status: 'empty', // empty | walkingToBooth | waitingDrink | sipping | dirty
       guestType: null,
       drinkId: null,
       timer: 0,
-      patience: 1.0,
       claimedBy: null
     })),
-    queueGuests: [],
-    counterDrinks: [],
+    queueGuests: [],     // NPCs entering on the left and lining up to the bakery counter
+    walkingGuests: [],   // NPCs who finished ordering at the counter and are walking to their booth
+    counterDrinks: [],   // Prepared drinks waiting on the backwall counter coasters
     wisps: [],
     popups: [],
     combo: 1.0,
@@ -563,12 +578,12 @@
     wispTimer: 9.0,
     brewSurgeTimer: 0,
     managerActor: {
-      x: PODIUM_POS.x,
-      y: PODIUM_POS.y,
+      x: BAKERY_COUNTER_SPOT.x,
+      y: BAKERY_COUNTER_SPOT.y,
       queue: [],
       hands: [],
       hopTimer: 0,
-      statusText: 'At Podium',
+      statusText: 'At Bakery Counter',
       _navGoal: null,
       _navWaypoints: []
     },
@@ -581,8 +596,8 @@
       if (lvl > 0 && !sim.staffActors[s.id]) {
         sim.staffActors[s.id] = {
           id: s.id,
-          x: 210 + idx * 120,
-          y: 204,
+          x: 270 + idx * 110,
+          y: 162,
           task: null,
           hands: [],
           _navGoal: null,
@@ -621,10 +636,13 @@
     if (sim.queueGuests.length >= 4) return;
     const types = ['guest_cherub', 'guest_starling', 'guest_sprite', 'guest_seraph'];
     const t = types[Math.floor(Math.random() * types.length)];
+    const chosenDrink = pickRandomUnlockedDrink();
     sim.queueGuests.push({
       id: 'g_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       type: t,
-      patience: 1.0,
+      drinkId: chosenDrink.id,
+      x: ENTRANCE_POS.x,
+      y: ENTRANCE_POS.y,
       claimedBy: null
     });
   }
@@ -663,6 +681,29 @@
     return true;
   }
 
+  // Send an NPC from the front of the bakery counter to sit at an assigned booth
+  function dispatchGuestFromCounterToBooth(guest, booth) {
+    const drink = DATA.drinks.find((d) => d.id === guest.drinkId) || pickRandomUnlockedDrink();
+    booth.status = 'walkingToBooth';
+    booth.guestType = guest.type;
+    booth.drinkId = drink.id;
+    booth.claimedBy = null;
+
+    // Place order onto the backwall coffee counter
+    spawnCounterDrink(booth.id, drink.id);
+
+    // NPC walks from the bakery counter around the tables to sit in their booth
+    sim.walkingGuests.push({
+      id: guest.id,
+      type: guest.type,
+      boothId: booth.id,
+      x: guest.x + 28,
+      y: guest.y,
+      _navGoal: null,
+      _navWaypoints: []
+    });
+  }
+
   function handleCanvasClick(evt) {
     const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / rect.width;
@@ -680,29 +721,36 @@
       }
     }
 
-    // 2. Check Waiting Guests in Velvet Queue (Left side)
-    for (let i = 0; i < sim.queueGuests.length; i++) {
-      const gx = 68;
-      const gy = 278 + i * 54;
-      if (Math.hypot(mx - gx, my - gy) <= 32) {
-        const g = sim.queueGuests[i];
-        if (g.claimedBy && g.claimedBy !== 'manager') {
-          addPopup(gx, gy - 20, 'Staff Angel on it!', '#8b5cf6');
+    // 2. Check Front Guest at the Bakery Counter OR clicking the Half-Height Bakery Counter itself
+    const clickedCounterArea = mx >= 18 && mx <= 228 && my >= 165 && my <= 235;
+    if (sim.queueGuests.length > 0) {
+      const frontGuest = sim.queueGuests[0];
+      const clickedFrontGuest = Math.hypot(mx - frontGuest.x, my - frontGuest.y) <= 36;
+      if (clickedFrontGuest || clickedCounterArea) {
+        if (frontGuest.claimedBy && frontGuest.claimedBy !== 'manager') {
+          addPopup(frontGuest.x, frontGuest.y - 24, 'Staff Angel taking order!', '#8b5cf6');
           return;
         }
         const booth = findAvailableBooth();
         if (!booth) {
-          addPopup(gx, gy - 20, 'No Empty Booths!', '#ef4444');
+          addPopup(frontGuest.x + 20, frontGuest.y - 24, 'All Booths Full!', '#ef4444');
           return;
         }
-        g.claimedBy = 'manager';
+        frontGuest.claimedBy = 'manager';
         booth.claimedBy = 'manager';
-        enqueueManagerTask({ type: 'seat', targetId: g.id, boothId: booth.id, x: gx + 36, y: gy, label: `Seat Booth #${booth.num}` });
+        enqueueManagerTask({
+          type: 'counter_order',
+          targetId: frontGuest.id,
+          boothId: booth.id,
+          x: BAKERY_COUNTER_SPOT.x,
+          y: BAKERY_COUNTER_SPOT.y,
+          label: `Counter → Booth #${booth.num}`
+        });
         return;
       }
     }
 
-    // 3. Check Counter Drink Coaster Slots
+    // 3. Check Prepared Drinks on the Backwall Counter Coasters
     for (let i = 0; i < sim.counterDrinks.length; i++) {
       const cd = sim.counterDrinks[i];
       if (Math.hypot(mx - cd.x, my - cd.y) <= 26) {
@@ -711,7 +759,14 @@
           return;
         }
         cd.claimedBy = 'manager';
-        enqueueManagerTask({ type: 'pickup_deliver', targetId: cd.id, boothId: cd.boothId, x: cd.x, y: cd.y + 30, label: `Serve Booth #${cd.boothId + 1}` });
+        enqueueManagerTask({
+          type: 'pickup_deliver',
+          targetId: cd.id,
+          boothId: cd.boothId,
+          x: cd.x,
+          y: cd.y + 8,
+          label: `Serve Booth #${cd.boothId + 1}`
+        });
         return;
       }
     }
@@ -730,12 +785,7 @@
         }
         const stand = getBoothStandPoint(b, refPos.x, refPos.y);
 
-        if (b.status === 'ordering') {
-          b.claimedBy = 'manager';
-          enqueueManagerTask({ type: 'take_order', targetId: b.id, x: stand.x, y: stand.y, label: `Order #${b.num}` });
-          return;
-        }
-        if (b.status === 'waitingDrink') {
+        if (b.status === 'waitingDrink' || b.status === 'walkingToBooth') {
           const heldIdx = mgr.hands.findIndex((h) => h.kind === 'drink' && h.boothId === b.id);
           if (heldIdx !== -1) {
             b.claimedBy = 'manager';
@@ -746,9 +796,9 @@
           if (cd) {
             cd.claimedBy = 'manager';
             b.claimedBy = 'manager';
-            enqueueManagerTask({ type: 'pickup_deliver', targetId: cd.id, boothId: b.id, x: cd.x, y: cd.y + 30, label: `Serve #${b.num}` });
+            enqueueManagerTask({ type: 'pickup_deliver', targetId: cd.id, boothId: b.id, x: cd.x, y: cd.y + 8, label: `Serve #${b.num}` });
           } else {
-            addPopup(b.x, b.y - 28, 'Brewing on counter...', '#d97706');
+            addPopup(b.x, b.y - 28, 'Brewing at backwall...', '#d97706');
           }
           return;
         }
@@ -760,9 +810,15 @@
       }
     }
 
-    // 5. Check Back Counter Brewers (+25% Brew Surge)
-    if (my >= 74 && my <= 145 && mx >= 215 && mx <= 685) {
-      enqueueManagerTask({ type: 'brew_surge', targetId: 'line', x: Math.min(660, Math.max(240, mx)), y: 196, label: 'Brew Surge' });
+    // 5. Check Backwall Coffee Machines (+25% Brew Surge)
+    if (my >= 74 && my <= 145 && mx >= 245 && mx <= 720) {
+      enqueueManagerTask({
+        type: 'brew_surge',
+        targetId: 'line',
+        x: Math.min(700, Math.max(265, mx)),
+        y: 162,
+        label: 'Brew Surge'
+      });
     }
   }
 
@@ -779,7 +835,7 @@
     const dirtyCount = mgr.hands.filter((h) => h.kind === 'dishes').length;
     if (dirtyCount >= 2 || (dirtyCount > 0 && mgr.queue.length === 0)) {
       mgr.statusText = 'Bussing to Dish Tub';
-      if (moveAroundTables(mgr, DISHTUB_POS.x - 26, DISHTUB_POS.y + 22, speed, dt)) {
+      if (moveAroundTables(mgr, DISHTUB_POS.x - 32, DISHTUB_POS.y + 6, speed, dt)) {
         mgr.hands = mgr.hands.filter((h) => h.kind !== 'dishes');
         addPopup(DISHTUB_POS.x, DISHTUB_POS.y - 16, '✨ Sparkle Clean!', '#06b6d4');
       }
@@ -787,8 +843,8 @@
     }
 
     if (mgr.queue.length === 0) {
-      mgr.statusText = 'At Podium';
-      moveAroundTables(mgr, PODIUM_POS.x, PODIUM_POS.y, speed * 0.85, dt);
+      mgr.statusText = 'At Bakery Counter';
+      moveAroundTables(mgr, BAKERY_COUNTER_SPOT.x, BAKERY_COUNTER_SPOT.y, speed * 0.85, dt);
       return;
     }
 
@@ -818,7 +874,7 @@
       return;
     }
 
-    if (task.type === 'seat') {
+    if (task.type === 'counter_order') {
       const gIdx = sim.queueGuests.findIndex((g) => g.id === task.targetId);
       const booth = sim.booths[task.boothId];
       if (gIdx === -1 || !booth || booth.status !== 'empty') {
@@ -826,39 +882,12 @@
         mgr.queue.shift();
         return;
       }
-      const gx = 104;
-      const gy = 278 + gIdx * 54;
-      task.x = gx;
-      task.y = gy;
-      if (moveAroundTables(mgr, gx, gy, speed, dt)) {
+      if (moveAroundTables(mgr, BAKERY_COUNTER_SPOT.x, BAKERY_COUNTER_SPOT.y, speed, dt)) {
         const guest = sim.queueGuests.splice(gIdx, 1)[0];
-        booth.status = 'ordering';
-        booth.guestType = guest.type;
-        booth.patience = 1.0;
-        booth.claimedBy = null;
-        bumpCombo(booth.x, booth.y);
-        addPopup(booth.x, booth.y - 22, `Seated #${booth.num}!`, '#10b981');
-        mgr.queue.shift();
-      }
-      return;
-    }
-
-    if (task.type === 'take_order') {
-      const booth = sim.booths[task.targetId];
-      if (!booth || booth.status !== 'ordering') {
-        if (booth && booth.claimedBy === 'manager') booth.claimedBy = null;
-        mgr.queue.shift();
-        return;
-      }
-      if (moveAroundTables(mgr, task.x, task.y, speed, dt)) {
-        const drink = pickRandomUnlockedDrink();
-        booth.status = 'waitingDrink';
-        booth.drinkId = drink.id;
-        booth.patience = 1.0;
-        booth.claimedBy = null;
-        spawnCounterDrink(booth.id, drink.id);
-        bumpCombo(booth.x, booth.y);
-        addPopup(booth.x, booth.y - 24, `${drink.icon} Ordered!`, '#8b5cf6');
+        const drink = DATA.drinks.find((d) => d.id === guest.drinkId) || DATA.drinks[0];
+        dispatchGuestFromCounterToBooth(guest, booth);
+        bumpCombo(70, 210);
+        addPopup(86, 195, `${drink.icon} → Booth #${booth.num}!`, '#8b5cf6');
         mgr.queue.shift();
       }
       return;
@@ -867,7 +896,7 @@
     if (task.type === 'pickup_deliver') {
       const cdIdx = sim.counterDrinks.findIndex((c) => c.id === task.targetId);
       const booth = sim.booths[task.boothId];
-      if (cdIdx === -1 || !booth || booth.status !== 'waitingDrink') {
+      if (cdIdx === -1 || !booth || (booth.status !== 'waitingDrink' && booth.status !== 'walkingToBooth')) {
         if (booth && booth.claimedBy === 'manager') booth.claimedBy = null;
         mgr.queue.shift();
         return;
@@ -880,7 +909,7 @@
         mgr.queue.shift();
         return;
       }
-      if (moveAroundTables(mgr, cd.x, cd.y + 30, speed, dt)) {
+      if (moveAroundTables(mgr, cd.x, cd.y + 8, speed, dt)) {
         sim.counterDrinks.splice(cdIdx, 1);
         mgr.hands.push({ kind: 'drink', boothId: cd.boothId, drinkId: cd.drinkId });
         const stand = getBoothStandPoint(booth, mgr.x, mgr.y);
@@ -892,12 +921,14 @@
     if (task.type === 'deliver_only') {
       const booth = sim.booths[task.targetId];
       const handIdx = mgr.hands.findIndex((h) => h.kind === 'drink' && h.boothId === task.targetId);
-      if (!booth || booth.status !== 'waitingDrink' || handIdx === -1) {
+      if (!booth || (booth.status !== 'waitingDrink' && booth.status !== 'walkingToBooth') || handIdx === -1) {
         if (booth && booth.claimedBy === 'manager') booth.claimedBy = null;
         mgr.queue.shift();
         return;
       }
       if (moveAroundTables(mgr, task.x, task.y, speed, dt)) {
+        // Wait briefly if guest is still walking into the booth
+        if (booth.status === 'walkingToBooth') return;
         const item = mgr.hands.splice(handIdx, 1)[0];
         booth.status = 'sipping';
         booth.timer = 4.2;
@@ -966,7 +997,7 @@
     });
   }
 
-  // Autonomous Staff Angels (Also navigate strictly around the tables via aisles)
+  // Autonomous Staff Angels
   function updateStaffActors(dt) {
     const slipperMult = 1 + (state.gear.slippers || 0) * 0.12;
     const strat = getStrategy();
@@ -982,7 +1013,7 @@
 
       // Drop dirty dishes at Crystal Dish Tub via aisle route
       if (actor.hands.some((h) => h.kind === 'dishes')) {
-        if (moveAroundTables(actor, DISHTUB_POS.x - 24, DISHTUB_POS.y + 22, speed, dt)) {
+        if (moveAroundTables(actor, DISHTUB_POS.x - 32, DISHTUB_POS.y + 6, speed, dt)) {
           actor.hands = [];
         }
         return;
@@ -992,7 +1023,7 @@
       const heldDrink = actor.hands.find((h) => h.kind === 'drink');
       if (heldDrink) {
         const booth = sim.booths[heldDrink.boothId];
-        if (!booth || booth.status !== 'waitingDrink') {
+        if (!booth || (booth.status !== 'waitingDrink' && booth.status !== 'walkingToBooth')) {
           actor.hands = [];
           return;
         }
@@ -1000,6 +1031,7 @@
           heldDrink.stand = getBoothStandPoint(booth, actor.x, actor.y);
         }
         if (moveAroundTables(actor, heldDrink.stand.x, heldDrink.stand.y, speed, dt)) {
+          if (booth.status === 'walkingToBooth') return;
           actor.hands = [];
           booth.status = 'sipping';
           booth.timer = 4.5;
@@ -1018,12 +1050,12 @@
         const activeCount = getActiveBoothCount();
         const orderOfOps =
           role === 'greeter'
-            ? ['seat', 'order', 'deliver', 'bus']
+            ? ['counter_order', 'deliver', 'bus']
             : role === 'runner'
-            ? ['deliver', 'order', 'seat', 'bus']
+            ? ['deliver', 'counter_order', 'bus']
             : role === 'busser'
-            ? ['bus', 'deliver', 'order', 'seat']
-            : ['deliver', 'order', 'seat', 'bus'];
+            ? ['bus', 'deliver', 'counter_order']
+            : ['deliver', 'counter_order', 'bus'];
 
         for (const op of orderOfOps) {
           if (op === 'deliver') {
@@ -1033,21 +1065,13 @@
               actor.task = { type: 'deliver', cdId: cd.id, boothId: cd.boothId };
               break;
             }
-          } else if (op === 'order') {
-            const b = sim.booths.slice(0, activeCount).find((x) => x.status === 'ordering' && !x.claimedBy);
-            if (b) {
-              b.claimedBy = s.id;
-              const stand = getBoothStandPoint(b, actor.x, actor.y);
-              actor.task = { type: 'order', boothId: b.id, stand };
-              break;
-            }
-          } else if (op === 'seat') {
-            const g = sim.queueGuests.find((x) => !x.claimedBy);
+          } else if (op === 'counter_order') {
+            const g = sim.queueGuests.length > 0 && !sim.queueGuests[0].claimedBy ? sim.queueGuests[0] : null;
             const b = findAvailableBooth();
-            if (g && b) {
+            if (g && b && Math.abs(g.y - QUEUE_FRONT_Y) < 18) {
               g.claimedBy = s.id;
               b.claimedBy = s.id;
-              actor.task = { type: 'seat', guestId: g.id, boothId: b.id };
+              actor.task = { type: 'counter_order', guestId: g.id, boothId: b.id };
               break;
             }
           } else if (op === 'bus') {
@@ -1064,12 +1088,12 @@
 
       if (!actor.task) {
         const idx = DATA.staff.findIndex((x) => x.id === s.id);
-        moveAroundTables(actor, 250 + idx * 115, 206, speed * 0.5, dt);
+        moveAroundTables(actor, 275 + idx * 110, 162, speed * 0.5, dt);
         return;
       }
 
       const t = actor.task;
-      if (t.type === 'seat') {
+      if (t.type === 'counter_order') {
         const gIdx = sim.queueGuests.findIndex((g) => g.id === t.guestId);
         const b = sim.booths[t.boothId];
         if (gIdx === -1 || !b || b.status !== 'empty') {
@@ -1077,28 +1101,9 @@
           actor.task = null;
           return;
         }
-        if (moveAroundTables(actor, 104, 278 + gIdx * 54, speed, dt)) {
+        if (moveAroundTables(actor, BAKERY_COUNTER_SPOT.x + 26, BAKERY_COUNTER_SPOT.y, speed, dt)) {
           const guest = sim.queueGuests.splice(gIdx, 1)[0];
-          b.status = 'ordering';
-          b.guestType = guest.type;
-          b.patience = 1.0;
-          b.claimedBy = null;
-          actor.task = null;
-        }
-      } else if (t.type === 'order') {
-        const b = sim.booths[t.boothId];
-        if (!b || b.status !== 'ordering') {
-          if (b && b.claimedBy === s.id) b.claimedBy = null;
-          actor.task = null;
-          return;
-        }
-        if (moveAroundTables(actor, t.stand.x, t.stand.y, speed, dt)) {
-          const drink = pickRandomUnlockedDrink();
-          b.status = 'waitingDrink';
-          b.drinkId = drink.id;
-          b.patience = 1.0;
-          b.claimedBy = null;
-          spawnCounterDrink(b.id, drink.id);
+          dispatchGuestFromCounterToBooth(guest, b);
           actor.task = null;
         }
       } else if (t.type === 'deliver') {
@@ -1108,7 +1113,7 @@
           return;
         }
         const cd = sim.counterDrinks[cdIdx];
-        if (moveAroundTables(actor, cd.x, cd.y + 30, speed, dt)) {
+        if (moveAroundTables(actor, cd.x, cd.y + 8, speed, dt)) {
           sim.counterDrinks.splice(cdIdx, 1);
           const booth = sim.booths[cd.boothId];
           const stand = booth ? getBoothStandPoint(booth, actor.x, actor.y) : null;
@@ -1147,22 +1152,48 @@
       if (sim.comboTimer <= 0) sim.combo = 1.0;
     }
 
+    // Spawn celestial guests entering on the left
     sim.spawnTimer -= dt;
     if (sim.spawnTimer <= 0) {
       spawnGuest();
-      sim.spawnTimer = Math.max(2.2, 5.4 - getActiveBoothCount() * 0.45);
+      sim.spawnTimer = Math.max(2.2, 5.2 - getActiveBoothCount() * 0.45);
+    }
+
+    // Smoothly advance left-side queue line up toward the bakery counter
+    sim.queueGuests.forEach((g, idx) => {
+      const targetY = QUEUE_FRONT_Y + idx * QUEUE_SPACING;
+      if (g.y > targetY) {
+        g.y = Math.max(targetY, g.y - 135 * dt);
+      } else if (g.y < targetY) {
+        g.y = Math.min(targetY, g.y + 135 * dt);
+      }
+    });
+
+    // Advance NPCs walking from the bakery counter around the tables to their assigned booth
+    for (let i = sim.walkingGuests.length - 1; i >= 0; i--) {
+      const wg = sim.walkingGuests[i];
+      const booth = sim.booths[wg.boothId];
+      if (!booth) {
+        sim.walkingGuests.splice(i, 1);
+        continue;
+      }
+      const stand = getBoothStandPoint(booth, wg.x, wg.y);
+      if (moveAroundTables(wg, stand.x, stand.y, 155, dt)) {
+        booth.status = 'waitingDrink';
+        sim.walkingGuests.splice(i, 1);
+      }
     }
 
     // Spawn Golden Feather Wisps strictly in open aisle space
     sim.wispTimer -= dt;
     if (sim.wispTimer <= 0 && sim.wisps.length < 2) {
-      const aisleSpot = AISLE_NODES[Math.floor(Math.random() * 12)];
+      const aisleSpot = AISLE_NODES[Math.floor(Math.random() * Math.min(12, AISLE_NODES.length))];
       sim.wisps.push({
         id: 'w_' + Date.now(),
-        x: aisleSpot.x + (Math.random() - 0.5) * 18,
-        y: aisleSpot.y + (Math.random() - 0.5) * 12,
-        vx: (Math.random() - 0.5) * 26,
-        vy: (Math.random() - 0.5) * 18,
+        x: aisleSpot.x + (Math.random() - 0.5) * 14,
+        y: aisleSpot.y + (Math.random() - 0.5) * 10,
+        vx: (Math.random() - 0.5) * 24,
+        vy: (Math.random() - 0.5) * 16,
         life: 14
       });
       sim.wispTimer = 16 + Math.random() * 8;
@@ -1171,8 +1202,8 @@
     for (let i = sim.wisps.length - 1; i >= 0; i--) {
       const w = sim.wisps[i];
       const nextX = Math.min(790, Math.max(150, w.x + w.vx * dt));
-      const nextY = Math.min(490, Math.max(198, w.y + w.vy * dt));
-      if (isPointInsideAnyBooth(nextX, nextY)) {
+      const nextY = Math.min(490, Math.max(232, w.y + w.vy * dt));
+      if (isPointInsideAnyObstacle(nextX, nextY)) {
         w.vx = -w.vx;
         w.vy = -w.vy;
       } else {
@@ -1208,7 +1239,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 7. 2.5D DINER DASH CANVAS & PROCEDURAL / SPRITE RENDERER
+  // 7. 2.5D BAKERY & DINER DASH CANVAS RENDERER
   // ---------------------------------------------------------------------------
   const canvas = document.getElementById('cafeCanvas');
   const ctx = canvas.getContext('2d');
@@ -1337,6 +1368,150 @@
     targetCtx.restore();
   }
 
+  function drawMenuBoard() {
+    const bx = 18;
+    const by = 46;
+    const bw = 208;
+    const bh = 104;
+
+    if (loadedSprites.menu_board) {
+      ctx.drawImage(loadedSprites.menu_board, bx, by, bw, bh);
+    } else {
+      // Gilded wooden frame + cozy chalkboard backing behind the bakery counter
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#2e243b';
+      ctx.beginPath();
+      ctx.roundRect(bx + 5, by + 5, bw - 10, bh - 10, 7);
+      ctx.fill();
+    }
+
+    // Menu Board Header
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 10px Trebuchet MS, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('📋 BAKERY & CAFÉ MENU', bx + bw / 2, by + 17);
+
+    // List all 5 menu choices — highlighting unlocked items & showing locked slots
+    DATA.drinks.forEach((d, idx) => {
+      const rowY = by + 31 + idx * 14.5;
+      const lvl = state.drinks[d.id] || 0;
+      const unlocked = lvl > 0;
+      const isFeatured = state.featuredDrink === d.id;
+
+      ctx.textAlign = 'left';
+      if (unlocked) {
+        ctx.fillStyle = isFeatured ? '#fde047' : '#fdf4ff';
+        ctx.font = isFeatured ? 'bold 10px Trebuchet MS, sans-serif' : '10px Trebuchet MS, sans-serif';
+        const label = `${d.icon} ${d.name}${isFeatured ? ' ★' : ''}`;
+        ctx.fillText(label, bx + 11, rowY);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#6ee7b7';
+        ctx.font = 'bold 9.5px sans-serif';
+        ctx.fillText(`${fmt(d.baseVal * lvl)}✨`, bx + bw - 11, rowY);
+      } else {
+        ctx.fillStyle = '#7c6f91';
+        ctx.font = 'italic 9.5px Trebuchet MS, sans-serif';
+        ctx.fillText(`🔒 ??? (Locked)`, bx + 13, rowY);
+      }
+    });
+  }
+
+  function drawBakeryCounterAndPastryCase() {
+    // 1. Half-Height Bakery Order Counter (left side: x=20..118, y=174..218)
+    if (loadedSprites.bakery_counter) {
+      ctx.drawImage(loadedSprites.bakery_counter, 20, 170, 98, 52);
+    } else {
+      // Half-height warm oak body
+      ctx.fillStyle = '#d97706';
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(20, 182, 98, 36, [4, 0, 0, 10]);
+      ctx.fill();
+      ctx.stroke();
+
+      // Vertical wood slats on half-height counter
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 1.5;
+      [42, 66, 90].forEach((sx) => {
+        ctx.beginPath();
+        ctx.moveTo(sx, 184);
+        ctx.lineTo(sx, 216);
+        ctx.stroke();
+      });
+
+      // Cream marble counter top
+      ctx.fillStyle = '#fffbeb';
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(18, 174, 100, 11, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Cute pastel register & order bell on top
+      ctx.fillStyle = '#f472b6';
+      ctx.beginPath();
+      ctx.roundRect(36, 162, 22, 13, 4);
+      ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(82, 171, 5, Math.PI, 0);
+      ctx.fill();
+    }
+
+    // 2. Glass Baked Goods Display Case attached to the right (x=118..228, y=166..218)
+    if (loadedSprites.pastry_case) {
+      ctx.drawImage(loadedSprites.pastry_case, 118, 164, 110, 56);
+    } else {
+      // Base cabinet
+      ctx.fillStyle = '#f59e0b';
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(118, 198, 110, 20, [0, 4, 10, 0]);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glass display dome / case
+      const glassGrad = ctx.createLinearGradient(118, 164, 228, 198);
+      glassGrad.addColorStop(0, 'rgba(224, 242, 254, 0.88)');
+      glassGrad.addColorStop(1, 'rgba(255, 255, 255, 0.72)');
+      ctx.fillStyle = glassGrad;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(118, 164, 110, 35, [4, 12, 2, 2]);
+      ctx.fill();
+      ctx.stroke();
+
+      // Middle glass shelf
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(122, 182);
+      ctx.lineTo(224, 182);
+      ctx.stroke();
+
+      // Baked goods inside the case (top shelf & bottom shelf)
+      ctx.font = '13px sans-serif';
+      ctx.textAlign = 'center';
+      const topPastries = ['🥐', '🧁', '🍩'];
+      topPastries.forEach((icon, i) => ctx.fillText(icon, 138 + i * 34, 179));
+
+      const botPastries = ['🍰', '🥧', '🍪'];
+      botPastries.forEach((icon, i) => ctx.fillText(icon, 138 + i * 34, 196));
+    }
+  }
+
   function drawSingleBooth(b, idx, activeCount) {
     const unlocked = idx < activeCount;
     ctx.save();
@@ -1381,8 +1556,8 @@
     ctx.textAlign = 'center';
     ctx.fillText(`#${b.num}`, 0, 5);
 
-    // Seated Guest
-    if (b.status === 'ordering' || b.status === 'waitingDrink' || b.status === 'sipping') {
+    // Seated Guest (appears once guest finishes walking from bakery counter to booth)
+    if (b.status === 'waitingDrink' || b.status === 'sipping') {
       drawChibiCharacter(
         ctx,
         -24,
@@ -1400,17 +1575,14 @@
     }
 
     // Status Comic Speech Bubble
-    if (b.status === 'ordering') {
-      ctx.fillStyle = '#fef08a';
-      ctx.strokeStyle = '#d97706';
-      ctx.lineWidth = 2;
+    if (b.status === 'walkingToBooth') {
+      ctx.fillStyle = '#f3e8ff';
       ctx.beginPath();
-      ctx.roundRect(-18, -62, 54, 24, 10);
+      ctx.roundRect(-24, -56, 56, 20, 9);
       ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#92400e';
-      ctx.font = 'bold 12px sans-serif';
-      ctx.fillText('❗ Order', 9, -46);
+      ctx.fillStyle = '#6d28d9';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillText('Reserved', 4, -43);
     } else if (b.status === 'waitingDrink') {
       const d = DATA.drinks.find((x) => x.id === b.drinkId) || DATA.drinks[0];
       ctx.fillStyle = '#ffffff';
@@ -1455,83 +1627,88 @@
     if (loadedSprites[loc.spriteKey]) {
       ctx.drawImage(loadedSprites[loc.spriteKey], 0, 0, W, H);
     } else {
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, 175);
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, 165);
       skyGrad.addColorStop(0, loc.skyTop);
       skyGrad.addColorStop(1, loc.skyBot);
       ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, W, 175);
+      ctx.fillRect(0, 0, W, 165);
 
       ctx.fillStyle = loc.wallColor;
-      ctx.fillRect(0, 0, W, 175);
+      ctx.fillRect(0, 0, W, 165);
 
-      [155, 420, 685].forEach((wx) => {
+      // Arched Sky Windows along center-right back wall
+      [330, 505, 680].forEach((wx) => {
         ctx.fillStyle = skyGrad;
         ctx.beginPath();
-        ctx.arc(wx, 72, 44, Math.PI, 0);
-        ctx.lineTo(wx + 44, 130);
-        ctx.lineTo(wx - 44, 130);
+        ctx.arc(wx, 68, 40, Math.PI, 0);
+        ctx.lineTo(wx + 40, 120);
+        ctx.lineTo(wx - 40, 120);
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 4;
+        ctx.lineWidth = 3.5;
         ctx.stroke();
       });
 
+      // Checkered 2.5D Floor
       const tileW = 60;
       const tileH = 44;
       for (let row = 0; row < 9; row++) {
         for (let col = 0; col < 15; col++) {
           ctx.fillStyle = (row + col) % 2 === 0 ? loc.floorA : loc.floorB;
-          ctx.fillRect(col * tileW, 175 + row * tileH, tileW, tileH);
+          ctx.fillRect(col * tileW, 165 + row * tileH, tileW, tileH);
         }
       }
     }
 
-    // 2. Wooden Café Signboard
+    // 2. Wooden Café Signboard (Top Center-Right)
     ctx.fillStyle = '#78350f';
     ctx.beginPath();
-    ctx.roundRect(W / 2 - 145, 10, 290, 34, 10);
+    ctx.roundRect(355, 8, 290, 32, 10);
     ctx.fill();
     ctx.strokeStyle = '#fbbf24';
     ctx.lineWidth = 2.5;
     ctx.stroke();
     ctx.fillStyle = '#fef3c7';
-    ctx.font = 'bold 15px Trebuchet MS, sans-serif';
+    ctx.font = 'bold 14px Trebuchet MS, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`☕ ${state.managerLook.cafeName || 'Cloud Nine Café'} ☕`, W / 2, 32);
+    ctx.fillText(`☕ ${state.managerLook.cafeName || 'Cloud Nine Café'} ☕`, 500, 29);
 
-    // 3. Back Barista Prep Counter & Coffee Machines
+    // 3. Menu Board Mounted Behind the Bakery Counter (Left Backwall)
+    drawMenuBoard();
+
+    // 4. Coffee Machines & Unlocks on a Counter Against the Backwall
     ctx.fillStyle = '#fffbeb';
     ctx.strokeStyle = '#d97706';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(195, 118, 515, 62, 12);
+    ctx.roundRect(246, 112, 474, 56, 12);
     ctx.fill();
     ctx.stroke();
 
     DATA.machines.forEach((m, idx) => {
-      const mx = 242 + idx * 82;
-      const my = 104;
+      const mx = 285 + idx * 78;
+      const my = 98;
       const lvl = state.machines[m.id] || 0;
       ctx.globalAlpha = lvl > 0 ? 1.0 : 0.35;
       if (loadedSprites[m.spriteKey]) {
-        ctx.drawImage(loadedSprites[m.spriteKey], mx - 26, my - 26, 52, 52);
+        ctx.drawImage(loadedSprites[m.spriteKey], mx - 24, my - 24, 48, 48);
       } else {
         ctx.fillStyle = '#fde68a';
         ctx.beginPath();
-        ctx.roundRect(mx - 22, my - 20, 44, 38, 9);
+        ctx.roundRect(mx - 20, my - 18, 40, 35, 8);
         ctx.fill();
         ctx.strokeStyle = '#b45309';
         ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.font = '20px sans-serif';
+        ctx.font = '19px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(m.icon, mx, my + 6);
+        ctx.fillText(m.icon, mx, my + 5);
       }
       if (lvl > 0) {
         ctx.fillStyle = '#6d28d9';
         ctx.font = 'bold 10px sans-serif';
-        ctx.fillText(`Lv.${lvl}`, mx, my + 28);
+        ctx.fillText(`Lv.${lvl}`, mx, my + 26);
       }
       ctx.globalAlpha = 1.0;
     });
@@ -1539,88 +1716,59 @@
     if (sim.brewSurgeTimer > 0) {
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 3;
-      ctx.strokeRect(198, 82, 508, 48);
+      ctx.strokeRect(248, 76, 470, 46);
     }
 
-    // Counter Coaster Slots & Ready Drinks
+    // Backwall Counter Coaster Slots & Prepared Drinks
     COUNTER_SLOTS.forEach((slot) => {
       ctx.fillStyle = '#fde68a';
       ctx.beginPath();
-      ctx.ellipse(slot.x, slot.y, 16, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(slot.x, slot.y, 15, 6, 0, 0, Math.PI * 2);
       ctx.fill();
     });
 
     sim.counterDrinks.forEach((cd) => {
       const d = DATA.drinks.find((x) => x.id === cd.drinkId) || DATA.drinks[0];
-      ctx.font = '22px sans-serif';
+      ctx.font = '21px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(d.icon, cd.x, cd.y + 4);
       ctx.fillStyle = '#4c1d95';
       ctx.font = 'bold 10px sans-serif';
-      ctx.fillText(`#${cd.boothId + 1}`, cd.x, cd.y - 14);
+      ctx.fillText(`#${cd.boothId + 1}`, cd.x, cd.y - 13);
     });
 
-    // 4. Right-Side Crystal Bussing Station / Dish Tub
+    // 5. Right-Side Crystal Bussing Station / Dish Tub
     ctx.fillStyle = '#cffafe';
     ctx.strokeStyle = '#06b6d4';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.roundRect(DISHTUB_POS.x - 32, DISHTUB_POS.y - 24, 64, 48, 12);
+    ctx.roundRect(DISHTUB_POS.x - 30, DISHTUB_POS.y - 22, 60, 44, 12);
     ctx.fill();
     ctx.stroke();
-    ctx.font = '22px sans-serif';
+    ctx.font = '21px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('🫧', DISHTUB_POS.x, DISHTUB_POS.y + 6);
     ctx.fillStyle = '#0e7490';
     ctx.font = 'bold 10px sans-serif';
-    ctx.fillText('Dish Tub', DISHTUB_POS.x, DISHTUB_POS.y + 34);
+    ctx.fillText('Dish Tub', DISHTUB_POS.x, DISHTUB_POS.y + 32);
 
-    // 5. Left Entrance Velvet Runner & Host Podium
+    // 6. Left-Side Queue Line Leading Up to the Half-Height Bakery Counter
     ctx.fillStyle = '#fbcfe8';
-    ctx.fillRect(36, 200, 68, 300);
+    ctx.fillRect(36, 224, 64, 286);
     ctx.strokeStyle = '#f472b6';
     ctx.lineWidth = 2;
-    ctx.strokeRect(36, 200, 68, 300);
+    ctx.strokeRect(36, 224, 64, 286);
 
-    ctx.fillStyle = '#fef3c7';
-    ctx.strokeStyle = '#d97706';
-    ctx.lineWidth = 2.5;
+    // Entrance welcome mat & directional chevron arrows leading to the bakery counter
+    ctx.fillStyle = '#f43f5e';
     ctx.beginPath();
-    ctx.roundRect(PODIUM_POS.x - 22, PODIUM_POS.y - 14, 44, 34, 8);
+    ctx.roundRect(42, 494, 52, 14, 5);
     ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#92400e';
-    ctx.font = 'bold 10px sans-serif';
-    ctx.fillText('HOST', PODIUM_POS.x, PODIUM_POS.y + 6);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.fillText('ENTER ▲', 68, 504);
 
-    // Waiting Guests in Velvet Queue
-    sim.queueGuests.forEach((g, idx) => {
-      const gx = 68;
-      const gy = 278 + idx * 54;
-      drawChibiCharacter(
-        ctx,
-        gx,
-        gy,
-        {
-          skin: '#ffe7d6',
-          hairColor: idx % 2 === 0 ? '#93c5fd' : '#f9a8d4',
-          hairStyle: 'Fluffy Bob',
-          outfitColor: idx % 2 === 0 ? '#a78bfa' : '#34d399',
-          halo: 'Classic Gold',
-          wings: 'Mini Fluff'
-        },
-        { scale: 0.78, spriteKey: g.type }
-      );
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.roundRect(gx - 22, gy - 68, 44, 18, 8);
-      ctx.fill();
-      ctx.fillStyle = '#db2777';
-      ctx.font = 'bold 10px sans-serif';
-      ctx.fillText('💖 Seat', gx, gy - 55);
-    });
-
-    // 6. Manager Aisle-Routed Queue Path & Numbered Golden Target Rings (1, 2, 3...)
+    // 7. Manager Aisle-Routed Queue Path & Numbered Golden Target Rings (1, 2, 3...)
     const mgr = sim.managerActor;
     if (mgr.queue.length > 0) {
       ctx.save();
@@ -1656,10 +1804,17 @@
       ctx.restore();
     }
 
-    // 7. 2.5D Y-Depth-Sorted Floor Renderables (Booths + Autonomous Staff + Manager)
+    // 8. 2.5D Y-Depth-Sorted Renderables (Bakery Counter + Booths + NPCs + Staff + Manager)
     const activeCount = getActiveBoothCount();
     const drawList = [];
 
+    // Half-height bakery counter + baked goods case (depth-sorted so Manager behind it renders properly!)
+    drawList.push({
+      sortY: 196,
+      draw: () => drawBakeryCounterAndPastryCase()
+    });
+
+    // 6 Diner Booths
     sim.booths.forEach((b, idx) => {
       drawList.push({
         sortY: b.y + 8,
@@ -1667,6 +1822,69 @@
       });
     });
 
+    // Left-side Queue NPCs lining up to the bakery counter
+    sim.queueGuests.forEach((g, idx) => {
+      drawList.push({
+        sortY: g.y,
+        draw: () => {
+          drawChibiCharacter(
+            ctx,
+            g.x,
+            g.y,
+            {
+              skin: '#ffe7d6',
+              hairColor: idx % 2 === 0 ? '#93c5fd' : '#f9a8d4',
+              hairStyle: 'Fluffy Bob',
+              outfitColor: idx % 2 === 0 ? '#a78bfa' : '#34d399',
+              halo: 'Classic Gold',
+              wings: 'Mini Fluff'
+            },
+            { scale: 0.78, spriteKey: g.type }
+          );
+
+          // Front NPC at the bakery counter shows their chosen menu order bubble
+          if (idx === 0 && Math.abs(g.y - QUEUE_FRONT_Y) < 16) {
+            const d = DATA.drinks.find((x) => x.id === g.drinkId) || DATA.drinks[0];
+            ctx.fillStyle = '#fef08a';
+            ctx.strokeStyle = '#d97706';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(g.x - 26, g.y - 72, 54, 22, 9);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#92400e';
+            ctx.font = 'bold 11px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(`❗${d.icon}`, g.x + 1, g.y - 57);
+          }
+        }
+      });
+    });
+
+    // NPCs walking from the bakery counter around the tables to their assigned booth
+    sim.walkingGuests.forEach((wg) => {
+      drawList.push({
+        sortY: wg.y,
+        draw: () => {
+          drawChibiCharacter(
+            ctx,
+            wg.x,
+            wg.y,
+            {
+              skin: '#ffe7d6',
+              hairColor: '#fef08a',
+              hairStyle: 'Cloud Bun',
+              outfitColor: '#60a5fa',
+              halo: 'Classic Gold',
+              wings: 'Mini Fluff'
+            },
+            { scale: 0.78, spriteKey: wg.type }
+          );
+        }
+      });
+    });
+
+    // Autonomous Staff Angels
     DATA.staff.forEach((s) => {
       const actor = sim.staffActors[s.id];
       if (!actor) return;
@@ -1693,6 +1911,7 @@
       });
     });
 
+    // Custom Manager Avatar
     const hopOffset = mgr.hopTimer > 0 ? Math.sin((mgr.hopTimer / 0.45) * Math.PI) * 14 : 0;
     drawList.push({
       sortY: mgr.y,
@@ -1725,7 +1944,7 @@
     drawList.sort((a, b) => a.sortY - b.sortY);
     drawList.forEach((item) => item.draw());
 
-    // 8. Drifting Golden Feather Wisps
+    // 9. Drifting Golden Feather Wisps
     sim.wisps.forEach((w) => {
       ctx.save();
       ctx.translate(w.x, w.y + Math.sin(Date.now() * 0.006) * 5);
@@ -1739,7 +1958,7 @@
       ctx.restore();
     });
 
-    // 9. Floating Feedback Popups
+    // 10. Floating Feedback Popups
     sim.popups.forEach((p) => {
       ctx.save();
       ctx.globalAlpha = Math.min(1, p.life);
@@ -1764,7 +1983,7 @@
 
     if (activeTab === 'machines') {
       container.innerHTML =
-        `<div class="section-intro"><span>⚙️ Upgrade coffee machines to boost automated <strong>✨ Starlight/s</strong>.</span></div>` +
+        `<div class="section-intro"><span>⚙️ Upgrade coffee machines on the backwall counter to boost <strong>✨ Starlight/s</strong>.</span></div>` +
         DATA.machines
           .map((m) => {
             const lvl = state.machines[m.id] || 0;
@@ -1793,7 +2012,7 @@
 
     if (activeTab === 'furniture') {
       container.innerHTML =
-        `<div class="section-intro"><span>🛋️ Furnish your café to unlock booths and grow <strong>💖 Serenity/s</strong>.</span></div>` +
+        `<div class="section-intro"><span>🛋️ Furnish your bakery &amp; dining room to unlock booths and grow <strong>💖 Serenity/s</strong>.</span></div>` +
         DATA.furniture
           .map((f) => {
             const lvl = state.furniture[f.id] || 0;
@@ -1947,7 +2166,7 @@
                 <div class="item-icon">${d.icon}</div>
                 <div>
                   <div class="item-title">${d.name} <span class="lvl-tag">${lvl > 0 ? 'Recipe Lv.' + lvl : 'Locked'}</span></div>
-                  <div class="item-stat">Base Cup Value: ${fmt(d.baseVal * Math.max(1, lvl))} ✨</div>
+                  <div class="item-stat">Menu Board Value: ${fmt(d.baseVal * Math.max(1, lvl))} ✨</div>
                 </div>
               </div>
               <div class="item-actions">
@@ -1965,7 +2184,7 @@
         .join('');
 
       container.innerHTML =
-        `<div class="section-intro"><span>📜 Choose a Café Brew Strategy &amp; refine signature recipes.</span></div>
+        `<div class="section-intro"><span>📜 Unlocked recipes appear live on the <strong>Menu Board</strong> behind your bakery counter!</span></div>
          <div class="strategy-grid">${stratHtml}</div>` +
         drinkHtml;
     }
@@ -2048,6 +2267,7 @@
         sim.managerActor._navWaypoints = [];
         sim.counterDrinks = [];
         sim.queueGuests = [];
+        sim.walkingGuests = [];
         sim.booths.forEach((b) => {
           b.status = 'empty';
           b.claimedBy = null;
@@ -2338,6 +2558,7 @@
     sim.managerActor._navWaypoints = [];
     sim.counterDrinks = [];
     sim.queueGuests = [];
+    sim.walkingGuests = [];
     sim.booths.forEach((b) => {
       b.status = 'empty';
       b.claimedBy = null;
