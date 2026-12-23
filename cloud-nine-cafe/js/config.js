@@ -10,21 +10,19 @@
  */
 
 window.MASTER_CONFIG = {
-  version: '1.5.0-bakery',
+  version: '1.9.2-autosave-15m',
   saveKey: 'cloudNineCafe_master_v1',
-  autosaveIntervalMs: 5000,
+  autosaveIntervalMs: 900000, // 15 minutes (15 * 60 * 1000 ms)
   maxOfflineSeconds: 86400, // 24 hours offline idle cap
   minOfflineModalSeconds: 10,
   maxManagerQueue: 6,
+  maxPartySize: 4,
+  ovenBakeSeconds: 4.5,
+  pastryBatchYield: 3,
   // Set to true once you place PNGs named <key>.png inside ./assets/
   autoLoadFromAssetsFolder: false
 };
 
-/**
- * 2D Hand-Drawn Sprite Manifest
- * When `src` is null (and autoLoadFromAssetsFolder is false), the engine renders crisp
- * 2D storybook vector art automatically. Set `src: './assets/your_sprite.png'` anytime.
- */
 window.MASTER_ART_MANIFEST = {
   // Locations (840 x 520)
   loc_patio:       { src: null, w: 840, h: 520, label: 'Cozy Cloud Patio Backdrop' },
@@ -43,8 +41,10 @@ window.MASTER_ART_MANIFEST = {
   menu_board:      { src: null, w: 206, h: 102, label: 'Wall Menu Board' },
   bakery_counter:  { src: null, w: 98,  h: 52,  label: 'Half-Height Bakery Order Counter' },
   pastry_case:     { src: null, w: 110, h: 58,  label: 'Glass Baked Goods Display Case' },
-  booth_empty:     { src: null, w: 120, h: 90,  label: 'Empty Diner Booth' },
-  booth_dirty:     { src: null, w: 120, h: 90,  label: 'Booth with Dirty Dishes' },
+  table_tier1:     { src: null, w: 110, h: 84,  label: 'Tier 1: Round 2-Seat Table' },
+  table_tier2:     { src: null, w: 116, h: 88,  label: 'Tier 2: Clover 3-Seat Table' },
+  booth_tier3:     { src: null, w: 120, h: 90,  label: 'Tier 3: Velvet 4-Seat Booth' },
+  booth_tier4:     { src: null, w: 120, h: 90,  label: 'Tier 4+: Gilded 4-Seat Booth' },
   dish_tub:        { src: null, w: 76,  h: 82,  label: 'Crystal Bussing Station' },
 
   // Coffee Machines on Backwall Counter (64 x 64)
@@ -55,7 +55,7 @@ window.MASTER_ART_MANIFEST = {
   machine_foam:    { src: null, w: 64, h: 64, label: 'Cherubim Foam Crafter' },
   machine_nectar:  { src: null, w: 64, h: 64, label: 'Celestial Nectar Reactor' },
 
-  // Signature Drinks & Bakery Menu Choices (40 x 40)
+  // Signature & Location-Exclusive Drinks (40 x 40)
   drink_latte:     { src: null, w: 40, h: 40, label: 'Cloud Latte' },
   drink_cappuccino:{ src: null, w: 40, h: 40, label: 'Halo Cappuccino' },
   drink_matcha:    { src: null, w: 40, h: 40, label: 'Starlight Matcha' },
@@ -100,7 +100,7 @@ window.GAME_DATA = {
       floorA: '#eef2ff',
       floorB: '#e0e7ff',
       wallColor: '#c7d2fe',
-      desc: 'Glass-domed botanical bakery bathed in shimmering twilight.'
+      desc: 'Glass-domed botanical bakery with hanging vines & twilight specials.'
     },
     {
       id: 'sanctuary',
@@ -116,7 +116,7 @@ window.GAME_DATA = {
       floorA: '#fff7ed',
       floorB: '#ffedd5',
       wallColor: '#fde68a',
-      desc: 'Marble colonnades, golden pastry cases, and warm morning rays.'
+      desc: 'Marble colonnades, golden sunbeams, and royal honey roasts.'
     },
     {
       id: 'palace',
@@ -132,7 +132,7 @@ window.GAME_DATA = {
       floorA: '#fdf4ff',
       floorB: '#fae8ff',
       wallColor: '#f5d0fe',
-      desc: 'The crown jewel of the heavens with crystalline chandeliers.'
+      desc: 'Crystal chandeliers, nebula tiles, and celestial crown delicacies.'
     }
   ],
 
@@ -145,7 +145,6 @@ window.GAME_DATA = {
       baseCost: 15,
       costScale: 1.38,
       baseStarlight: 2.5,
-      brewSpeedBonus: 0.04,
       initialLevel: 1,
       desc: 'Fluffy pour-over coffee filtered through cumulus mist.'
     },
@@ -157,7 +156,6 @@ window.GAME_DATA = {
       baseCost: 95,
       costScale: 1.42,
       baseStarlight: 11,
-      brewSpeedBonus: 0.05,
       initialLevel: 0,
       desc: 'High-pressure golden shots on the backwall counter.'
     },
@@ -169,7 +167,6 @@ window.GAME_DATA = {
       baseCost: 480,
       costScale: 1.45,
       baseStarlight: 42,
-      brewSpeedBonus: 0.06,
       initialLevel: 0,
       desc: 'Whips stardust milk into velvety, glowing microfoam.'
     },
@@ -181,7 +178,6 @@ window.GAME_DATA = {
       baseCost: 2400,
       costScale: 1.48,
       baseStarlight: 165,
-      brewSpeedBonus: 0.07,
       initialLevel: 0,
       desc: 'Slow-drips glacial comet ice for crisp, refreshing pours.'
     },
@@ -193,7 +189,6 @@ window.GAME_DATA = {
       baseCost: 12500,
       costScale: 1.5,
       baseStarlight: 620,
-      brewSpeedBonus: 0.08,
       initialLevel: 0,
       desc: 'Sculpts animated 3D latte-art wings atop every cup.'
     },
@@ -205,33 +200,30 @@ window.GAME_DATA = {
       baseCost: 68000,
       costScale: 1.54,
       baseStarlight: 2400,
-      brewSpeedBonus: 0.1,
       initialLevel: 0,
       desc: 'Infuses pure astral harmony directly into every roast.'
     }
   ],
 
+  boothUpgrades: [
+    { id: 'booth_1', boothIdx: 0, num: 1, name: 'Seating Spot #1', baseCost: 45,  costScale: 1.75, initialLevel: 1, baseSerenity: 1.8 },
+    { id: 'booth_2', boothIdx: 1, num: 2, name: 'Seating Spot #2', baseCost: 65,  costScale: 1.78, initialLevel: 1, baseSerenity: 2.2 },
+    { id: 'booth_3', boothIdx: 2, num: 3, name: 'Seating Spot #3', baseCost: 110, costScale: 1.80, initialLevel: 0, baseSerenity: 2.8 },
+    { id: 'booth_4', boothIdx: 3, num: 4, name: 'Seating Spot #4', baseCost: 220, costScale: 1.82, initialLevel: 0, baseSerenity: 3.6 },
+    { id: 'booth_5', boothIdx: 4, num: 5, name: 'Seating Spot #5', baseCost: 460, costScale: 1.85, initialLevel: 0, baseSerenity: 4.8 },
+    { id: 'booth_6', boothIdx: 5, num: 6, name: 'Seating Spot #6', baseCost: 950, costScale: 1.88, initialLevel: 0, baseSerenity: 6.5 }
+  ],
+
   furniture: [
     {
-      id: 'booths',
-      name: 'Velvet Cloud Booths',
-      icon: '🛋️',
-      baseCost: 60,
-      costScale: 2.35,
-      maxLevel: 4, // Starts at 2 booths + up to 4 upgrades = 6 total booths
-      serenityPerSec: 2.2,
-      desc: 'Adds a new diner booth (up to 6 booths) and boosts Serenity.'
-    },
-    {
       id: 'podium',
-      name: 'Bakery Pastry Case Tier',
+      name: 'Bakery Pastry Case & Oven',
       icon: '🥐',
       baseCost: 85,
       costScale: 1.55,
       maxLevel: 15,
       serenityPerSec: 3.5,
-      patienceBonus: 0.06,
-      desc: 'Stocks the glass bakery case with fresh celestial pastries.'
+      desc: '+2 case capacity & -0.22s bake time per level (down to 1.2s at Max Lv.15).'
     },
     {
       id: 'dishtub',
@@ -241,8 +233,7 @@ window.GAME_DATA = {
       costScale: 1.58,
       maxLevel: 15,
       serenityPerSec: 5.0,
-      busSpeedBonus: 0.08,
-      desc: 'Auto-polishes dishes faster for quicker booth turnover.'
+      desc: '+15% bussing 💖 tips per level & boosts passive Serenity.'
     },
     {
       id: 'windows',
@@ -262,7 +253,7 @@ window.GAME_DATA = {
       costScale: 1.65,
       maxLevel: 15,
       serenityPerSec: 34,
-      desc: 'Plays gentle lullabies that multiply Serenity tips.'
+      desc: '+4% table 💖 tips per level & soothing lullaby Serenity.'
     },
     {
       id: 'fountain',
@@ -286,7 +277,12 @@ window.GAME_DATA = {
       costScale: 1.52,
       speed: 145,
       offlinePct: 12,
-      desc: 'Eager little angel who greets guests at the bakery counter.'
+      desc: 'Greets parties at the bakery counter.',
+      milestones: [
+        { lvl: 5,  label: 'Lv.5 Warm Greeting (+20% 💖)' },
+        { lvl: 10, label: 'Lv.10 Auto-Bake Pastries' },
+        { lvl: 15, label: 'Lv.15 VIP Charm (+1💎)' }
+      ]
     },
     {
       id: 'mina',
@@ -297,7 +293,12 @@ window.GAME_DATA = {
       costScale: 1.56,
       speed: 175,
       offlinePct: 16,
-      desc: 'Graceful barista who runs drinks from the backwall counter.'
+      desc: 'Runs drinks from the backwall counter.',
+      milestones: [
+        { lvl: 5,  label: 'Lv.5 Dual-Tray (2 Cups)' },
+        { lvl: 10, label: 'Lv.10 Latte Art (+25% ✨)' },
+        { lvl: 15, label: 'Lv.15 Auto-Brew Surge' }
+      ]
     },
     {
       id: 'sora',
@@ -308,7 +309,12 @@ window.GAME_DATA = {
       costScale: 1.6,
       speed: 215,
       offlinePct: 20,
-      desc: 'Dashes between booths and the bussing station at wind speed.'
+      desc: 'Dashes between tables and the bussing station.',
+      milestones: [
+        { lvl: 5,  label: 'Lv.5 Tailwind (+25% Spd)' },
+        { lvl: 10, label: 'Lv.10 Dual-Bus Carry' },
+        { lvl: 15, label: 'Lv.15 Instant Polish' }
+      ]
     },
     {
       id: 'aurelia',
@@ -319,7 +325,12 @@ window.GAME_DATA = {
       costScale: 1.65,
       speed: 255,
       offlinePct: 27,
-      desc: 'Radiant floor leader maximizing idle tips and offline yield.'
+      desc: 'Radiant floor leader maximizing tips & offline yield.',
+      milestones: [
+        { lvl: 5,  label: 'Lv.5 Team Tempo (+15%)' },
+        { lvl: 10, label: 'Lv.10 Golden Tips (+30%)' },
+        { lvl: 15, label: 'Lv.15 +20% Offline Rate' }
+      ]
     }
   ],
 
@@ -346,12 +357,26 @@ window.GAME_DATA = {
     }
   ],
 
+  // 5 Core Recipes + 6 Venue-Exclusive Signature Recipes
   drinks: [
-    { id: 'latte',      name: 'Cloud Latte',      icon: '☕', spriteKey: 'drink_latte',      baseVal: 12,  unlockCost: 0,    upgradeCost: 45 },
-    { id: 'cappuccino', name: 'Halo Cappuccino',  icon: '🥐', spriteKey: 'drink_cappuccino', baseVal: 28,  unlockCost: 180,  upgradeCost: 160 },
-    { id: 'matcha',     name: 'Starlight Matcha', icon: '🍵', spriteKey: 'drink_matcha',     baseVal: 65,  unlockCost: 850,  upgradeCost: 620 },
-    { id: 'mocha',      name: 'Seraphim Mocha',   icon: '🍰', spriteKey: 'drink_mocha',      baseVal: 155, unlockCost: 4200, upgradeCost: 2600 },
-    { id: 'frappe',     name: 'Ambrosia Frappé',  icon: '🍨', spriteKey: 'drink_frappe',     baseVal: 390, unlockCost: 19000,upgradeCost: 11000 }
+    { id: 'latte',      name: 'Cloud Latte',        icon: '☕', spriteKey: 'drink_latte',      baseVal: 12,   unlockCost: 0,     upgradeCost: 45,    venueId: null },
+    { id: 'cappuccino', name: 'Halo Cappuccino',    icon: '🥐', spriteKey: 'drink_cappuccino', baseVal: 28,   unlockCost: 180,   upgradeCost: 160,   venueId: null },
+    { id: 'matcha',     name: 'Starlight Matcha',   icon: '🍵', spriteKey: 'drink_matcha',     baseVal: 65,   unlockCost: 850,   upgradeCost: 620,   venueId: null },
+    { id: 'mocha',      name: 'Seraphim Mocha',     icon: '🍰', spriteKey: 'drink_mocha',      baseVal: 155,  unlockCost: 4200,  upgradeCost: 2600,  venueId: null },
+    { id: 'frappe',     name: 'Ambrosia Frappé',    icon: '🍨', spriteKey: 'drink_frappe',     baseVal: 390,  unlockCost: 19000, upgradeCost: 11000, venueId: null },
+    // Venue-Exclusive Specials
+    { id: 'moonberry',  name: 'Moonberry Tea',      icon: '🫐', spriteKey: 'drink_matcha',     baseVal: 520,  unlockCost: 24000, upgradeCost: 14000, venueId: 'conservatory', venueTag: '🌟 Conservatory' },
+    { id: 'stardew',    name: 'Stardew Fizz',       icon: '🫧', spriteKey: 'drink_frappe',     baseVal: 980,  unlockCost: 48000, upgradeCost: 28000, venueId: 'conservatory', venueTag: '🌟 Conservatory' },
+    { id: 'solstice',   name: 'Solstice Honey Brew',icon: '🍯', spriteKey: 'drink_latte',      baseVal: 2100, unlockCost: 110000,upgradeCost: 62000, venueId: 'sanctuary',    venueTag: '🏛️ Sanctuary' },
+    { id: 'sunburst',   name: 'Sunburst Tartlet',   icon: '🥧', spriteKey: 'drink_cappuccino', baseVal: 4400, unlockCost: 240000,upgradeCost: 135000,venueId: 'sanctuary',    venueTag: '🏛️ Sanctuary' },
+    { id: 'nebula',     name: 'Nebula Velvet Pour', icon: '🌌', spriteKey: 'drink_mocha',      baseVal: 9500, unlockCost: 520000,upgradeCost: 290000,venueId: 'palace',       venueTag: '👑 Palace' },
+    { id: 'crown_elixir',name:'Crown Ambrosia',     icon: '👑', spriteKey: 'drink_frappe',     baseVal: 21000,unlockCost: 1200000,upgradeCost:680000,venueId: 'palace',       venueTag: '👑 Palace' }
+  ],
+
+  shardBlessings: [
+    { id: 'vip_bell',    name: 'Golden VIP Bell',       icon: '🔔', baseCost: 2, costScale: 2, maxLevel: 5, desc: '+20% Starlight & Serenity from VIP Critics & Rush Waves.' },
+    { id: 'oven_hearth', name: 'Eternal Hearth Flame',  icon: '🔥', baseCost: 2, costScale: 2, maxLevel: 5, desc: '+25% faster bakery oven baking & +25% pastry pairing bonus.' },
+    { id: 'sky_prism',   name: 'Celestial Sky Prism',   icon: '🌈', baseCost: 3, costScale: 2, maxLevel: 5, desc: '+10s Sky Event duration & +20% Sky Event potency.' }
   ],
 
   strategies: [
@@ -378,9 +403,15 @@ window.GAME_DATA = {
     hairColors: ['#fef08a', '#f9a8d4', '#93c5fd', '#c4b5fd', '#7c2d12', '#1e1b4b', '#ffffff'],
     outfitColors: ['#f472b6', '#8b5cf6', '#38bdf8', '#f59e0b', '#10b981', '#fb7185', '#6366f1'],
     hairStyles: ['Fluffy Bob', 'Twin Curls', 'Long Waves', 'Cloud Bun', 'Short Crop'],
-    headwear: ['None', 'Café Visor', 'Mini Crown', 'Ribbon Bow', 'Star Clip'],
-    halos: ['Classic Gold', 'Double Ring', 'Starry Halo', 'Heart Halo'],
-    wings: ['Feathered Cherub', 'Seraph Tri-Wing', 'Starlight Gossamer', 'Mini Fluff'],
-    expressions: ['Cheerful Smile', 'Wink & Sparkle', 'Cozy Calm', 'Determined']
+    headwear: ['None', 'Café Visor', 'Mini Crown', 'Ribbon Bow', 'Star Clip', 'Critic Beret', 'Comet Tiara'],
+    halos: ['Classic Gold', 'Double Ring', 'Starry Halo', 'Heart Halo', 'Astral Prism'],
+    wings: ['Feathered Cherub', 'Seraph Tri-Wing', 'Starlight Gossamer', 'Mini Fluff', 'Seraphim Silk'],
+    expressions: ['Cheerful Smile', 'Wink & Sparkle', 'Cozy Calm', 'Determined'],
+    vipUnlocks: {
+      'Critic Beret': { reqShardsEarned: 1, label: '⭐ Serve 1 VIP Critic' },
+      'Astral Prism': { reqShardsEarned: 2, label: '⭐ Earn 2 💎 Shards' },
+      'Seraphim Silk':{ reqShardsEarned: 4, label: '⭐ Earn 4 💎 Shards' },
+      'Comet Tiara':  { reqStarRating: 4,   label: '⭐ Reach 4★ Café' }
+    }
   }
 };

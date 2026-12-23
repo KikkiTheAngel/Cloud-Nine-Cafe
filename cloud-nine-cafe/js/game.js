@@ -1,10 +1,12 @@
 /**
  * CLOUD NINE CAFÉ — CORE GAME ENGINE & 2.5D BAKERY / CAFÉ SIMULATION
- * - Left-side queue leads to a half-height bakery counter + glass baked goods case,
- *   backed by a live chalkboard Menu Board displaying unlocked player choices.
- * - Coffee machines sit on a counter against the back wall.
- * - NPCs enter on the left, stop at the bakery counter to order, then walk around
- *   the booths to sit down and enjoy their order.
+ * Features:
+ * - Interactive Bakery Oven & Glass Pastry Case pairing (2x Serenity tips)
+ * - Timed Lunch Rush Waves & VIP Celestial Critics (awarding 💎 Starlight Shards)
+ * - Rotating Shift Quests & 1★–5★ Café Star Rating unlocking high-tier guests
+ * - Staff Angel Skill Milestones at Lv.5, Lv.10, and Lv.15 (Dual-Tray, Dual-Bus, Instant Polish)
+ * - Venue-Exclusive Menu Recipes & Architectural Themes
+ * - Benign Random Sky Events (Shooting Star Shower, Rainbow Mist, Sunbeam Bloom)
  */
 (function () {
   'use strict';
@@ -53,7 +55,12 @@
           } catch (_) {}
         }
         try {
-          window.name = 'C9SAVE:' + JSON.stringify({ [key]: val });
+          let existing = {};
+          if (window.name && window.name.startsWith('C9SAVE:')) {
+            existing = JSON.parse(window.name.slice(7)) || {};
+          }
+          existing[key] = val;
+          window.name = 'C9SAVE:' + JSON.stringify(existing);
         } catch (_) {}
       },
       remove(key) {
@@ -90,7 +97,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 3. DEFAULT APPEARANCE & GAME STATE
+  // 3. DEFAULT APPEARANCE, SHIFT QUESTS & GAME STATE
   // ---------------------------------------------------------------------------
   function defaultAppearance(overrides) {
     return Object.assign(
@@ -113,9 +120,40 @@
     );
   }
 
+  const QUEST_TEMPLATES = [
+    { type: 'serve',   label: 'Serve {n} Guests',        baseTarget: 5,  scale: 1.35, rewardType: 'starlight', baseReward: 85 },
+    { type: 'pastry',  label: 'Pair {n} Pastries',       baseTarget: 3,  scale: 1.30, rewardType: 'serenity',  baseReward: 65 },
+    { type: 'bus',     label: 'Clear {n} Tables',        baseTarget: 4,  scale: 1.30, rewardType: 'serenity',  baseReward: 75 },
+    { type: 'bake',    label: 'Bake {n} Pastry Batches', baseTarget: 2,  scale: 1.25, rewardType: 'starlight', baseReward: 95 },
+    { type: 'upgrade', label: 'Buy {n} Upgrades',        baseTarget: 2,  scale: 1.25, rewardType: 'starlight', baseReward: 110 },
+    { type: 'combo',   label: 'Hit x2.0+ Dash {n} Times',baseTarget: 3,  scale: 1.25, rewardType: 'shard',     baseReward: 1 }
+  ];
+
+  function generateQuest(indexSeed, questsCompleted) {
+    const tpl = QUEST_TEMPLATES[indexSeed % QUEST_TEMPLATES.length];
+    const tier = Math.floor(questsCompleted / 3);
+    const target = Math.max(1, Math.round(tpl.baseTarget * Math.pow(tpl.scale, Math.min(6, tier))));
+    const reward =
+      tpl.rewardType === 'shard'
+        ? 1
+        : Math.round(tpl.baseReward * Math.pow(1.42, Math.min(10, questsCompleted)));
+    return {
+      id: 'q_' + indexSeed + '_' + questsCompleted,
+      type: tpl.type,
+      label: tpl.label.replace('{n}', target),
+      progress: 0,
+      target,
+      rewardType: tpl.rewardType,
+      reward
+    };
+  }
+
   function createDefaultState() {
     const machines = {};
     DATA.machines.forEach((m) => (machines[m.id] = m.initialLevel));
+
+    const boothLevels = {};
+    DATA.boothUpgrades.forEach((b) => (boothLevels[b.id] = b.initialLevel));
 
     const furniture = {};
     DATA.furniture.forEach((f) => (furniture[f.id] = 0));
@@ -141,21 +179,38 @@
       drinks[d.id] = idx === 0 ? 1 : 0;
     });
 
+    const blessings = {};
+    DATA.shardBlessings.forEach((b) => (blessings[b.id] = 0));
+
     return {
       starlight: 25,
       serenity: 10,
+      shards: 0,
+      totalShardsEarned: 0,
       feathers: 0,
       totalServed: 0,
+      questsCompleted: 0,
+      questSeed: 3,
+      quests: [
+        generateQuest(0, 0),
+        generateQuest(1, 0),
+        generateQuest(2, 0)
+      ],
+      pastryStock: 3,
+      ovenBatches: 0,
+      ovenTimer: 0,
       locationId: 'patio',
       unlockedLocations: ['patio'],
       strategy: 'balanced',
       featuredDrink: 'latte',
       machines,
+      boothLevels,
       furniture,
       staff,
       staffLook,
       gear,
       drinks,
+      blessings,
       managerLook: defaultAppearance(),
       lastSavedAt: Date.now()
     };
@@ -171,11 +226,16 @@
       const base = createDefaultState();
       state = Object.assign(base, parsed);
       state.machines = Object.assign(base.machines, parsed.machines || {});
+      state.boothLevels = Object.assign(base.boothLevels, parsed.boothLevels || {});
       state.furniture = Object.assign(base.furniture, parsed.furniture || {});
       state.staff = Object.assign(base.staff, parsed.staff || {});
       state.gear = Object.assign(base.gear, parsed.gear || {});
       state.drinks = Object.assign(base.drinks, parsed.drinks || {});
+      state.blessings = Object.assign(base.blessings, parsed.blessings || {});
       state.managerLook = Object.assign(base.managerLook, parsed.managerLook || {});
+      if (!Array.isArray(state.quests) || state.quests.length !== 3) {
+        state.quests = base.quests;
+      }
       DATA.staff.forEach((s) => {
         state.staffLook[s.id] = Object.assign(base.staffLook[s.id], (parsed.staffLook && parsed.staffLook[s.id]) || {});
       });
@@ -199,7 +259,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 4. FORMATTING & ECONOMY CALCULATIONS
+  // 4. STAR RATING, QUESTS, PASTRY OVEN & ECONOMY HELPERS
   // ---------------------------------------------------------------------------
   function fmt(n) {
     if (!isFinite(n) || n < 0) return '0';
@@ -214,6 +274,119 @@
     return val.toFixed(val < 10 ? 2 : 1) + units[idx];
   }
 
+  function getCafeStarRating() {
+    const q = state.questsCompleted || 0;
+    if (q >= 14) return 5;
+    if (q >= 9) return 4;
+    if (q >= 5) return 3;
+    if (q >= 2) return 2;
+    return 1;
+  }
+
+  function getStarRatingMultiplier() {
+    return 1 + (getCafeStarRating() - 1) * 0.15;
+  }
+
+  function advanceQuestProgress(type, amount) {
+    if (!state.quests) return;
+    state.quests.forEach((q) => {
+      if (q.type === type && q.progress < q.target) {
+        q.progress = Math.min(q.target, q.progress + (amount || 1));
+      }
+    });
+  }
+
+  function getPastryCaseCapacity() {
+    return 6 + (state.furniture.podium || 0) * 2;
+  }
+
+  function getOvenBakeDuration() {
+    const ovenCfg = DATA.furniture.find((f) => f.id === 'podium');
+    const maxOvenLvl = ovenCfg ? ovenCfg.maxLevel : 15;
+    const ovenLvl = Math.min(maxOvenLvl, state.furniture.podium || 0);
+    // Reduces baking time by 0.22s per upgrade from 4.50s at Lv.0 down to 1.20s at Max Lv.15
+    const baseTime = Math.max(1.2, (CFG.ovenBakeSeconds || 4.5) - ovenLvl * 0.22);
+    const hearthLvl = state.blessings.oven_hearth || 0;
+    const skyMult = sim.skyEvent && sim.skyEvent.id === 'sunbeam' ? 2.0 : 1.0;
+    return Math.max(0.45, baseTime / ((1 + hearthLvl * 0.25) * skyMult));
+  }
+
+  function queuePastryBatch(silent) {
+    const maxCap = getPastryCaseCapacity();
+    if (state.pastryStock >= maxCap && state.ovenBatches === 0) {
+      if (!silent) addPopup(175, 155, 'Pastry Case Full!', '#d97706');
+      return false;
+    }
+    if (state.pastryStock + state.ovenBatches * (CFG.pastryBatchYield || 3) >= maxCap && state.ovenBatches >= 2) {
+      if (!silent) addPopup(175, 155, 'Pastry Case Full!', '#d97706');
+      return false;
+    }
+    if (state.ovenBatches >= 3) {
+      // Clicking while 3 batches are queued accelerates the current bake!
+      state.ovenTimer += 1.2;
+      if (!silent) addPopup(175, 155, '🔥 Faster Bake!', '#f59e0b');
+      return true;
+    }
+    state.ovenBatches += 1;
+    advanceQuestProgress('bake', 1);
+    if (!silent) addPopup(175, 155, '🥐 Baking Batch!', '#ec4899');
+    return true;
+  }
+
+  function isCosmeticUnlocked(itemName) {
+    const rules = DATA.creatorOptions.vipUnlocks || {};
+    const rule = rules[itemName];
+    if (!rule) return true;
+    if (rule.reqShardsEarned && (state.totalShardsEarned || 0) < rule.reqShardsEarned) return false;
+    if (rule.reqStarRating && getCafeStarRating() < rule.reqStarRating) return false;
+    return true;
+  }
+
+  function getBoothLevel(boothIdx) {
+    const cfg = DATA.boothUpgrades[boothIdx];
+    if (!cfg) return 0;
+    return state.boothLevels[cfg.id] || 0;
+  }
+
+  function getBoothCapacity(level) {
+    if (level <= 0) return 0;
+    if (level === 1) return 2;
+    if (level === 2) return 3;
+    return 4;
+  }
+
+  function getBoothOutputMultiplier(level) {
+    if (level < 4) return 1.0;
+    return 1 + 0.25 + (level - 4) * 0.15;
+  }
+
+  function getBoothBonusPct(level) {
+    if (level < 4) return 0;
+    return Math.round((0.25 + (level - 4) * 0.15) * 100);
+  }
+
+  function getUnlockedBoothCount() {
+    let count = 0;
+    for (let i = 0; i < 6; i++) {
+      if (getBoothLevel(i) > 0) count++;
+    }
+    return count;
+  }
+
+  function getMaxUnlockedSeatCapacity() {
+    let maxCap = 0;
+    for (let i = 0; i < 6; i++) {
+      const cap = getBoothCapacity(getBoothLevel(i));
+      if (cap > maxCap) maxCap = cap;
+    }
+    return maxCap;
+  }
+
+  function getBoothUpgradeCost(boothCfg) {
+    const lvl = state.boothLevels[boothCfg.id] || 0;
+    return Math.floor(boothCfg.baseCost * Math.pow(boothCfg.costScale, lvl));
+  }
+
   function getLocation() {
     return DATA.locations.find((l) => l.id === state.locationId) || DATA.locations[0];
   }
@@ -226,12 +399,18 @@
     return DATA.creatorOptions.perks.find((p) => p.id === state.managerLook.perk) || DATA.creatorOptions.perks[0];
   }
 
-  function getActiveBoothCount() {
-    return Math.min(6, 2 + (state.furniture.booths || 0));
-  }
-
   function getFeatherMultiplier() {
     return 1 + (state.feathers || 0) * 0.15;
+  }
+
+  function getSkyStarlightMult() {
+    if (!sim.skyEvent || sim.skyEvent.id !== 'shooting_stars') return 1.0;
+    return 2.0 + (state.blessings.sky_prism || 0) * 0.2;
+  }
+
+  function getSkySerenityMult() {
+    if (!sim.skyEvent || sim.skyEvent.id !== 'rainbow_mist') return 1.0;
+    return 2.0 + (state.blessings.sky_prism || 0) * 0.2;
   }
 
   function getStarlightPerSec() {
@@ -246,11 +425,26 @@
     const drinkObj = DATA.drinks.find((d) => d.id === state.featuredDrink) || DATA.drinks[0];
     const drinkLvl = Math.max(1, state.drinks[drinkObj.id] || 1);
     const menuMult = 1 + (drinkLvl - 1) * 0.18 + (drinkObj.baseVal / 100);
-    return base * loc.starlightMult * strat.starMult * perk.starMult * menuMult * getFeatherMultiplier();
+    return (
+      base *
+      loc.starlightMult *
+      strat.starMult *
+      perk.starMult *
+      menuMult *
+      getStarRatingMultiplier() *
+      getFeatherMultiplier() *
+      getSkyStarlightMult()
+    );
   }
 
   function getSerenityPerSec() {
     let base = 1.0;
+    DATA.boothUpgrades.forEach((b) => {
+      const lvl = state.boothLevels[b.id] || 0;
+      if (lvl > 0) {
+        base += b.baseSerenity * lvl * getBoothOutputMultiplier(lvl);
+      }
+    });
     DATA.furniture.forEach((f) => {
       const lvl = state.furniture[f.id] || 0;
       if (lvl > 0) base += f.serenityPerSec * lvl;
@@ -258,7 +452,15 @@
     const loc = getLocation();
     const strat = getStrategy();
     const perk = getManagerPerk();
-    return base * loc.serenityMult * strat.serMult * perk.serMult * getFeatherMultiplier();
+    return (
+      base *
+      loc.serenityMult *
+      strat.serMult *
+      perk.serMult *
+      getStarRatingMultiplier() *
+      getFeatherMultiplier() *
+      getSkySerenityMult()
+    );
   }
 
   function getOfflineEfficiencyPct() {
@@ -268,6 +470,7 @@
     });
     pct += (state.gear.hourglass || 0) * 2.5;
     if (state.managerLook.perk === 'dreamweaver') pct += 10;
+    if ((state.staff.aurelia || 0) >= 15) pct += 20;
     return Math.min(100, pct);
   }
 
@@ -297,14 +500,22 @@
     return Math.floor(d.upgradeCost * Math.pow(1.48, lvl - 1));
   }
 
+  function getBlessingCost(b) {
+    const lvl = state.blessings[b.id] || 0;
+    return Math.floor(b.baseCost * Math.pow(b.costScale, lvl));
+  }
+
+  function isDrinkAvailableInMenu(d) {
+    if (!d.venueId) return true;
+    return state.unlockedLocations.includes(d.venueId);
+  }
+
   // ---------------------------------------------------------------------------
   // 5. BAKERY & CAFÉ FLOOR GEOMETRY + AISLE WAYPOINT PATHFINDING
   // ---------------------------------------------------------------------------
-  // Bakery counter on the left (half-height counter x:20..118 + pastry case x:118..228, y:168..218)
-  const BAKERY_COUNTER_SPOT = { x: 70, y: 162 }; // Barista standing spot behind half-height counter
-  const QUEUE_X = 68;
+  const BAKERY_COUNTER_SPOT = { x: 70, y: 162 };
   const QUEUE_FRONT_Y = 258;
-  const QUEUE_SPACING = 54;
+  const QUEUE_SPACING = 66;
   const ENTRANCE_POS = { x: 68, y: 506 };
 
   const DISHTUB_POS = { x: 774, y: 156 };
@@ -316,17 +527,52 @@
     { id: 4, num: 5, x: 465, y: 418 },
     { id: 5, num: 6, x: 650, y: 418 }
   ];
-  // Drink coaster slots along the front of the backwall counter (y = 156)
-  const COUNTER_SLOTS = [
-    { x: 275, y: 156 },
-    { x: 350, y: 156 },
-    { x: 425, y: 156 },
-    { x: 500, y: 156 },
-    { x: 575, y: 156 },
-    { x: 650, y: 156 }
+
+  const COUNTER_SLOTS = Array.from({ length: 12 }, (_, i) => ({
+    x: 262 + i * 40,
+    y: 156
+  }));
+
+  const TIER1_SEATS = [
+    { x: -31, y: 10 },
+    { x: 31,  y: 10 }
+  ];
+  const TIER1_CUPS = [
+    { x: -10, y: -2 },
+    { x: 10,  y: -2 }
   ];
 
-  // Solid floor obstacles: all 6 diner booths + the half-height bakery counter & pastry case
+  const TIER2_SEATS = [
+    { x: -27, y: -7 },
+    { x: 27,  y: -7 },
+    { x: 0,   y: 34 }
+  ];
+  const TIER2_CUPS = [
+    { x: -13, y: -4 },
+    { x: 13,  y: -4 },
+    { x: 0,   y: 10 }
+  ];
+
+  const TIER3_SEATS = [
+    { x: -24, y: -6 },
+    { x: 24,  y: -6 },
+    { x: -24, y: 34 },
+    { x: 24,  y: 34 }
+  ];
+  const TIER3_CUPS = [
+    { x: -24, y: -4 },
+    { x: 24,  y: -4 },
+    { x: -24, y: 11 },
+    { x: 24,  y: 11 }
+  ];
+
+  const QUEUE_PARTY_OFFSETS = [
+    { dx: 0,   dy: 0 },
+    { dx: -15, dy: 12 },
+    { dx: 15,  dy: 12 },
+    { dx: 0,   dy: 23 }
+  ];
+
   const FLOOR_OBSTACLES = [
     { kind: 'bakery', minX: 16, maxX: 232, minY: 168, maxY: 222 },
     ...BOOTH_COORDS.map((b) => ({
@@ -339,19 +585,16 @@
     }))
   ];
 
-  // Collision-free aisle intersection grid around the bakery counter and all 6 booths
   const AISLE_X = [146, 246, 372, 558, 742];
   const AISLE_Y = [162, 232, 349, 482];
   const AISLE_NODES = [];
   AISLE_Y.forEach((ay) => {
     AISLE_X.forEach((ax) => {
-      // Skip points that fall inside any obstacle
       if (!FLOOR_OBSTACLES.some((box) => ax > box.minX && ax < box.maxX && ay > box.minY && ay < box.maxY)) {
         AISLE_NODES.push({ x: ax, y: ay });
       }
     });
   });
-  // Extra service nodes behind the bakery counter, in front of the queue, and at the dish tub
   AISLE_NODES.push(
     { x: 70, y: 162 },
     { x: 112, y: 248 },
@@ -474,7 +717,6 @@
     }
     rawPath.reverse();
 
-    // String-pulling smoothing
     const smoothed = [];
     let anchorIdx = 0;
     while (anchorIdx < rawPath.length - 1) {
@@ -556,20 +798,26 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 6. BAKERY-TO-BOOTH SIMULATION (Manager Manual Queue + Autonomous Staff)
+  // 6. SIMULATION STATE (Parties, Pastries, VIP Critics, Rush Waves, Sky Events)
   // ---------------------------------------------------------------------------
   const sim = {
     booths: BOOTH_COORDS.map((b) => ({
       ...b,
       status: 'empty', // empty | walkingToBooth | waitingDrink | sipping | dirty
-      guestType: null,
-      drinkId: null,
+      partySize: 0,
+      seatedCount: 0,
+      members: [],
+      remainingDrinks: [],
+      deliveredDrinks: [],
+      pairedPastries: 0,
+      hasVip: false,
+      archetypeMult: 1.0,
       timer: 0,
       claimedBy: null
     })),
-    queueGuests: [],     // NPCs entering on the left and lining up to the bakery counter
-    walkingGuests: [],   // NPCs who finished ordering at the counter and are walking to their booth
-    counterDrinks: [],   // Prepared drinks waiting on the backwall counter coasters
+    queueParties: [],
+    walkingGuests: [],
+    counterDrinks: [],
     wisps: [],
     popups: [],
     combo: 1.0,
@@ -577,6 +825,17 @@
     spawnTimer: 1.2,
     wispTimer: 9.0,
     brewSurgeTimer: 0,
+    minaAutoSurgeTimer: 18.0,
+
+    // Events & Engagement Loops
+    eventCharge: 75,         // 0..100 charge for manual VIP Critic / Rush Wave trigger
+    nextTriggerMode: 'vip',  // alternates 'vip' | 'rush'
+    vipPending: false,
+    rushTimer: 0,
+    rushServedCount: 0,
+    skyEvent: null,          // { id, name, icon, timer }
+    skyCooldown: 32.0,
+
     managerActor: {
       x: BAKERY_COUNTER_SPOT.x,
       y: BAKERY_COUNTER_SPOT.y,
@@ -610,20 +869,24 @@
   }
 
   function addPopup(x, y, text, color) {
-    sim.popups.push({ x, y, text, color: color || '#f59e0b', life: 1.35 });
+    sim.popups.push({ x, y, text, color: color || '#f59e0b', life: 1.4 });
   }
 
   function bumpCombo(x, y) {
-    sim.combo = Math.min(3.0, +(sim.combo + 0.2).toFixed(1));
-    sim.comboTimer = 7.5;
+    const step = sim.rushTimer > 0 ? 0.4 : 0.2;
+    sim.combo = Math.min(3.0, +(sim.combo + step).toFixed(1));
+    sim.comboTimer = 8.0;
     sim.managerActor.hopTimer = 0.45;
+    if (sim.combo >= 2.0) {
+      advanceQuestProgress('combo', 1);
+    }
     if (sim.combo > 1.2) {
       addPopup(x, y - 24, `🔥 Dash x${sim.combo.toFixed(1)}!`, '#ea580c');
     }
   }
 
   function pickRandomUnlockedDrink() {
-    const unlocked = DATA.drinks.filter((d) => (state.drinks[d.id] || 0) > 0);
+    const unlocked = DATA.drinks.filter((d) => isDrinkAvailableInMenu(d) && (state.drinks[d.id] || 0) > 0);
     if (unlocked.length === 0) return DATA.drinks[0];
     if (Math.random() < 0.45) {
       const feat = unlocked.find((d) => d.id === state.featuredDrink);
@@ -632,39 +895,166 @@
     return unlocked[Math.floor(Math.random() * unlocked.length)];
   }
 
-  function spawnGuest() {
-    if (sim.queueGuests.length >= 4) return;
-    const types = ['guest_cherub', 'guest_starling', 'guest_sprite', 'guest_seraph'];
-    const t = types[Math.floor(Math.random() * types.length)];
+  function rollPartySize() {
+    const maxCap = Math.max(1, Math.min(CFG.maxPartySize || 4, getMaxUnlockedSeatCapacity()));
+    if (maxCap === 1) return 1;
+    const roll = Math.random();
+    if (maxCap === 2) return roll < 0.45 ? 1 : 2;
+    if (maxCap === 3) {
+      if (roll < 0.35) return 1;
+      if (roll < 0.68) return 2;
+      return 3;
+    }
+    if (roll < 0.30) return 1;
+    if (roll < 0.58) return 2;
+    if (roll < 0.80) return 3;
+    return 4;
+  }
+
+  function createGuestMemberAppearance(seedIdx, isVipLeader) {
+    const stars = getCafeStarRating();
+    const types = ['guest_cherub', 'guest_starling', 'guest_sprite'];
+    if (stars >= 3) types.push('guest_seraph');
+
+    const hairColors = ['#fef08a', '#93c5fd', '#f9a8d4', '#c4b5fd', '#ffffff'];
+    const outfitColors = ['#60a5fa', '#a78bfa', '#34d399', '#f472b6', '#fbbf24'];
+    const hairStyles = ['Cloud Bun', 'Fluffy Bob', 'Twin Curls', 'Long Waves', 'Short Crop'];
+    const skinTones = ['#ffe7d6', '#f7d0b6', '#e0a986', '#b97a56'];
     const chosenDrink = pickRandomUnlockedDrink();
-    sim.queueGuests.push({
-      id: 'g_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-      type: t,
+
+    // Higher Star Rating attracts High Seraphs (1.35x) & Comet Nobles (1.75x)
+    let archetypeMult = 1.0;
+    let headwear = 'None';
+    let halo = 'Classic Gold';
+    if (isVipLeader) {
+      archetypeMult = 2.5;
+      headwear = 'Mini Crown';
+      halo = 'Astral Prism';
+    } else if (stars >= 4 && Math.random() < 0.3) {
+      archetypeMult = 1.75; // Comet Noble
+      headwear = 'Comet Tiara';
+      halo = 'Starry Halo';
+    } else if (stars >= 3 && Math.random() < 0.35) {
+      archetypeMult = 1.35; // High Seraph
+      halo = 'Double Ring';
+    }
+
+    return {
+      spriteKey: types[(seedIdx + Math.floor(Math.random() * types.length)) % types.length],
+      skin: skinTones[Math.floor(Math.random() * skinTones.length)],
+      hairColor: isVipLeader ? '#fef08a' : hairColors[(seedIdx + Math.floor(Math.random() * hairColors.length)) % hairColors.length],
+      hairStyle: hairStyles[(seedIdx + Math.floor(Math.random() * hairStyles.length)) % hairStyles.length],
+      outfitColor: isVipLeader ? '#f59e0b' : outfitColors[(seedIdx + Math.floor(Math.random() * outfitColors.length)) % outfitColors.length],
+      headwear,
+      halo,
+      wings: isVipLeader ? 'Seraph Tri-Wing' : 'Mini Fluff',
       drinkId: chosenDrink.id,
+      isVip: !!isVipLeader,
+      archetypeMult
+    };
+  }
+
+  function spawnParty(forceVip) {
+    if (sim.queueParties.length >= 3) return;
+    if (getUnlockedBoothCount() === 0) return;
+
+    const isVip = !!forceVip || sim.vipPending;
+    if (isVip) sim.vipPending = false;
+
+    const size = isVip ? Math.min(2, rollPartySize()) : rollPartySize();
+    const members = [];
+    for (let i = 0; i < size; i++) {
+      members.push(createGuestMemberAppearance(i, isVip && i === 0));
+    }
+
+    sim.queueParties.push({
+      id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      size,
+      isVip,
+      members,
       x: ENTRANCE_POS.x,
       y: ENTRANCE_POS.y,
       claimedBy: null
     });
+
+    if (isVip) {
+      addPopup(ENTRANCE_POS.x + 26, ENTRANCE_POS.y - 38, '⭐ VIP Critic Arrived!', '#f59e0b');
+    }
   }
 
-  function findAvailableBooth() {
-    const activeCount = getActiveBoothCount();
-    for (let i = 0; i < activeCount; i++) {
-      if (sim.booths[i].status === 'empty' && !sim.booths[i].claimedBy) {
-        return sim.booths[i];
+  function findAvailableBoothForParty(partySize) {
+    let bestBooth = null;
+    let bestCap = Infinity;
+
+    for (let i = 0; i < 6; i++) {
+      const lvl = getBoothLevel(i);
+      const cap = getBoothCapacity(lvl);
+      const b = sim.booths[i];
+      if (lvl > 0 && b.status === 'empty' && !b.claimedBy && cap >= partySize) {
+        if (cap < bestCap) {
+          bestCap = cap;
+          bestBooth = b;
+        }
       }
     }
-    return null;
+    return bestBooth;
   }
 
-  function getServePayout(drinkId) {
+  function getServePayout(drinkId, booth) {
     const d = DATA.drinks.find((x) => x.id === drinkId) || DATA.drinks[0];
     const dLvl = Math.max(1, state.drinks[d.id] || 1);
     const loc = getLocation();
     const strat = getStrategy();
     const perk = getManagerPerk();
-    const star = d.baseVal * (1 + (dLvl - 1) * 0.25) * loc.starlightMult * strat.starMult * perk.starMult * getFeatherMultiplier() * sim.combo;
-    const ser = (6 + d.baseVal * 0.22) * loc.serenityMult * strat.serMult * perk.serMult * getFeatherMultiplier() * sim.combo;
+    const boothIdx = booth ? booth.id : 0;
+    const boothLvl = getBoothLevel(boothIdx);
+    const boothMult = getBoothOutputMultiplier(boothLvl);
+
+    // Angel skill tree bonuses
+    const minaBonus = (state.staff.mina || 0) >= 10 ? 1.25 : 1.0;
+    const pipBonus = (state.staff.pip || 0) >= 5 ? 1.20 : 1.0;
+    const aureliaBonus = (state.staff.aurelia || 0) >= 10 ? 1.30 : 1.0;
+    const vipMult = booth && booth.hasVip ? 2.2 + (state.blessings.vip_bell || 0) * 0.2 : 1.0;
+    const archMult = booth ? booth.archetypeMult || 1.0 : 1.0;
+
+    // Pastry pairing doubles Serenity tips; Gilded Harp Jukebox adds +4% per level
+    const hasPastry = booth && booth.pairedPastries > 0;
+    const pastryMult = hasPastry ? 2.0 + (state.blessings.oven_hearth || 0) * 0.25 : 1.0;
+    const harpMult = 1 + (state.furniture.harp || 0) * 0.04;
+
+    const star =
+      d.baseVal *
+      (1 + (dLvl - 1) * 0.25) *
+      loc.starlightMult *
+      strat.starMult *
+      perk.starMult *
+      getStarRatingMultiplier() *
+      getFeatherMultiplier() *
+      boothMult *
+      minaBonus *
+      aureliaBonus *
+      vipMult *
+      archMult *
+      getSkyStarlightMult() *
+      sim.combo;
+
+    const ser =
+      (6 + d.baseVal * 0.22) *
+      loc.serenityMult *
+      strat.serMult *
+      perk.serMult *
+      getStarRatingMultiplier() *
+      getFeatherMultiplier() *
+      boothMult *
+      pipBonus *
+      aureliaBonus *
+      pastryMult *
+      harpMult *
+      vipMult *
+      archMult *
+      getSkySerenityMult() *
+      sim.combo;
+
     return { star, ser };
   }
 
@@ -681,31 +1071,68 @@
     return true;
   }
 
-  // Send an NPC from the front of the bakery counter to sit at an assigned booth
-  function dispatchGuestFromCounterToBooth(guest, booth) {
-    const drink = DATA.drinks.find((d) => d.id === guest.drinkId) || pickRandomUnlockedDrink();
+  function dispatchPartyFromCounterToBooth(party, booth) {
+    // Pair stocked pastries from the glass pastry case (up to 1 per guest)
+    const paired = Math.min(state.pastryStock, party.size);
+    if (paired > 0) {
+      state.pastryStock -= paired;
+      advanceQuestProgress('pastry', paired);
+    }
+
+    const maxArch = party.members.reduce((acc, m) => Math.max(acc, m.archetypeMult || 1.0), 1.0);
+
     booth.status = 'walkingToBooth';
-    booth.guestType = guest.type;
-    booth.drinkId = drink.id;
+    booth.partySize = party.size;
+    booth.seatedCount = 0;
+    booth.members = party.members.slice();
+    booth.remainingDrinks = party.members.map((m) => m.drinkId);
+    booth.deliveredDrinks = [];
+    booth.pairedPastries = paired;
+    booth.hasVip = !!party.isVip;
+    booth.archetypeMult = maxArch;
     booth.claimedBy = null;
 
-    // Place order onto the backwall coffee counter
-    spawnCounterDrink(booth.id, drink.id);
-
-    // NPC walks from the bakery counter around the tables to sit in their booth
-    sim.walkingGuests.push({
-      id: guest.id,
-      type: guest.type,
-      boothId: booth.id,
-      x: guest.x + 28,
-      y: guest.y,
-      _navGoal: null,
-      _navWaypoints: []
+    party.members.forEach((member) => {
+      spawnCounterDrink(booth.id, member.drinkId);
     });
+
+    party.members.forEach((member, seatIdx) => {
+      const offset = QUEUE_PARTY_OFFSETS[seatIdx] || { dx: 0, dy: 0 };
+      sim.walkingGuests.push({
+        id: party.id + '_m' + seatIdx,
+        member,
+        seatIdx,
+        boothId: booth.id,
+        delay: seatIdx * 0.18,
+        x: Math.min(126, party.x + 28 + offset.dx * 0.4),
+        y: party.y + offset.dy * 0.5,
+        _navGoal: null,
+        _navWaypoints: []
+      });
+    });
+
+    return paired;
+  }
+
+  function triggerHudEventAction() {
+    if (sim.eventCharge < 100) return;
+    sim.eventCharge = 0;
+    if (sim.nextTriggerMode === 'vip') {
+      sim.nextTriggerMode = 'rush';
+      sim.vipPending = true;
+      spawnParty(true);
+    } else {
+      sim.nextTriggerMode = 'vip';
+      sim.rushTimer = 25.0;
+      sim.rushServedCount = 0;
+      addPopup(420, 220, '⚡ 25s HEAVENLY RUSH! Serve 5 Guests for 💎!', '#ea580c');
+    }
+    updateHud();
   }
 
   function handleCanvasClick(evt) {
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const scaleX = canvas.width / rect.width;
     const scaleY = canvas.height / rect.height;
     const mx = (evt.clientX - rect.left) * scaleX;
@@ -721,39 +1148,55 @@
       }
     }
 
-    // 2. Check Front Guest at the Bakery Counter OR clicking the Half-Height Bakery Counter itself
-    const clickedCounterArea = mx >= 18 && mx <= 228 && my >= 165 && my <= 235;
-    if (sim.queueGuests.length > 0) {
-      const frontGuest = sim.queueGuests[0];
-      const clickedFrontGuest = Math.hypot(mx - frontGuest.x, my - frontGuest.y) <= 36;
-      if (clickedFrontGuest || clickedCounterArea) {
-        if (frontGuest.claimedBy && frontGuest.claimedBy !== 'manager') {
-          addPopup(frontGuest.x, frontGuest.y - 24, 'Staff Angel taking order!', '#8b5cf6');
+    // 2. Check Glass Pastry Case / Hearth Oven (x=118..232, y=162..222) -> Bake Pastry Batch!
+    if (mx >= 118 && mx <= 232 && my >= 162 && my <= 222) {
+      queuePastryBatch(false);
+      return;
+    }
+
+    // 3. Check Front Party at the Bakery Counter OR clicking the Register Counter (x=18..118)
+    const clickedRegister = mx >= 18 && mx <= 118 && my >= 162 && my <= 235;
+    if (sim.queueParties.length > 0) {
+      const frontParty = sim.queueParties[0];
+      const clickedFrontParty =
+        Math.abs(mx - frontParty.x) <= 44 && Math.abs(my - (frontParty.y + 8)) <= 44;
+      if (clickedFrontParty || clickedRegister) {
+        if (frontParty.claimedBy && frontParty.claimedBy !== 'manager') {
+          addPopup(frontParty.x, frontParty.y - 24, 'Staff Angel taking order!', '#8b5cf6');
           return;
         }
-        const booth = findAvailableBooth();
+        const booth = findAvailableBoothForParty(frontParty.size);
         if (!booth) {
-          addPopup(frontGuest.x + 20, frontGuest.y - 24, 'All Booths Full!', '#ef4444');
+          const anyEmpty = sim.booths.some((b, idx) => getBoothLevel(idx) > 0 && b.status === 'empty' && !b.claimedBy);
+          const msg = anyEmpty
+            ? `Need Tier ${frontParty.size === 3 ? '2+ (3-Seat)' : '3+ (4-Seat)'} Table!`
+            : 'All Tables Full!';
+          addPopup(frontParty.x + 28, frontParty.y - 24, msg, '#ef4444');
           return;
         }
-        frontGuest.claimedBy = 'manager';
+        frontParty.claimedBy = 'manager';
         booth.claimedBy = 'manager';
+        const partyTag = frontParty.isVip
+          ? '⭐ VIP Order'
+          : frontParty.size > 1
+          ? `Party of ${frontParty.size}`
+          : 'Order';
         enqueueManagerTask({
           type: 'counter_order',
-          targetId: frontGuest.id,
+          targetId: frontParty.id,
           boothId: booth.id,
           x: BAKERY_COUNTER_SPOT.x,
           y: BAKERY_COUNTER_SPOT.y,
-          label: `Counter → Booth #${booth.num}`
+          label: `${partyTag} → #${booth.num}`
         });
         return;
       }
     }
 
-    // 3. Check Prepared Drinks on the Backwall Counter Coasters
+    // 4. Check Prepared Drinks on the Backwall Counter Coasters
     for (let i = 0; i < sim.counterDrinks.length; i++) {
       const cd = sim.counterDrinks[i];
-      if (Math.hypot(mx - cd.x, my - cd.y) <= 26) {
+      if (Math.hypot(mx - cd.x, my - cd.y) <= 22) {
         if (cd.claimedBy && cd.claimedBy !== 'manager') {
           addPopup(cd.x, cd.y - 20, 'Staff Angel delivering!', '#8b5cf6');
           return;
@@ -765,18 +1208,18 @@
           boothId: cd.boothId,
           x: cd.x,
           y: cd.y + 8,
-          label: `Serve Booth #${cd.boothId + 1}`
+          label: `Serve Table #${cd.boothId + 1}`
         });
         return;
       }
     }
 
-    // 4. Check Active Diner Booths (#1 - #6)
-    const activeCount = getActiveBoothCount();
+    // 5. Check Unlocked Seating Spots (#1 - #6)
     const mgr = sim.managerActor;
     const refPos = mgr.queue.length > 0 ? mgr.queue[mgr.queue.length - 1] : mgr;
 
-    for (let i = 0; i < activeCount; i++) {
+    for (let i = 0; i < 6; i++) {
+      if (getBoothLevel(i) <= 0) continue;
       const b = sim.booths[i];
       if (Math.abs(mx - b.x) <= 58 && Math.abs(my - b.y) <= 44) {
         if (b.claimedBy && b.claimedBy !== 'manager') {
@@ -788,17 +1231,25 @@
         if (b.status === 'waitingDrink' || b.status === 'walkingToBooth') {
           const heldIdx = mgr.hands.findIndex((h) => h.kind === 'drink' && h.boothId === b.id);
           if (heldIdx !== -1) {
-            b.claimedBy = 'manager';
             enqueueManagerTask({ type: 'deliver_only', targetId: b.id, x: stand.x, y: stand.y, label: `Deliver #${b.num}` });
             return;
           }
           const cd = sim.counterDrinks.find((c) => c.boothId === b.id && !c.claimedBy);
           if (cd) {
             cd.claimedBy = 'manager';
-            b.claimedBy = 'manager';
             enqueueManagerTask({ type: 'pickup_deliver', targetId: cd.id, boothId: b.id, x: cd.x, y: cd.y + 8, label: `Serve #${b.num}` });
           } else {
-            addPopup(b.x, b.y - 28, 'Brewing at backwall...', '#d97706');
+            const staffCarrying = Object.values(sim.staffActors).some((a) =>
+              a.hands.some((h) => h.kind === 'drink' && h.boothId === b.id)
+            );
+            const mgrQueued = mgr.queue.some((q) => q.boothId === b.id || q.targetId === b.id);
+            if (mgrQueued) {
+              addPopup(b.x, b.y - 28, 'Already in Manager Queue!', '#d97706');
+            } else if (staffCarrying) {
+              addPopup(b.x, b.y - 28, 'Staff Angel on the way!', '#8b5cf6');
+            } else {
+              addPopup(b.x, b.y - 28, 'Preparing order...', '#d97706');
+            }
           }
           return;
         }
@@ -810,7 +1261,7 @@
       }
     }
 
-    // 5. Check Backwall Coffee Machines (+25% Brew Surge)
+    // 6. Check Backwall Coffee Machines (+25% Brew Surge)
     if (my >= 74 && my <= 145 && mx >= 245 && mx <= 720) {
       enqueueManagerTask({
         type: 'brew_surge',
@@ -822,6 +1273,46 @@
     }
   }
 
+  function applyDrinkDeliveredToBooth(booth, drinkId) {
+    const remIdx = booth.remainingDrinks.indexOf(drinkId);
+    if (remIdx !== -1) {
+      booth.remainingDrinks.splice(remIdx, 1);
+    }
+    booth.deliveredDrinks.push(drinkId);
+
+    const pay = getServePayout(drinkId, booth);
+    state.starlight += pay.star;
+    state.serenity += pay.ser;
+    state.totalServed += 1;
+    advanceQuestProgress('serve', 1);
+
+    if (sim.rushTimer > 0) {
+      sim.rushServedCount += 1;
+      if (sim.rushServedCount === 5) {
+        state.shards = (state.shards || 0) + 1;
+        state.totalShardsEarned = (state.totalShardsEarned || 0) + 1;
+        const rushBonus = Math.max(60, getStarlightPerSec() * 8);
+        state.starlight += rushBonus;
+        addPopup(booth.x, booth.y - 44, `⚡ RUSH CHEST! +1 💎 +${fmt(rushBonus)} ✨`, '#ea580c');
+      }
+    }
+
+    if (booth.remainingDrinks.length === 0) {
+      booth.status = 'sipping';
+      booth.timer = 4.4;
+      booth.claimedBy = null;
+
+      // VIP Critic payout when their entire table is served!
+      if (booth.hasVip) {
+        const vipShards = 1 + ((state.staff.pip || 0) >= 15 ? 1 : 0);
+        state.shards = (state.shards || 0) + vipShards;
+        state.totalShardsEarned = (state.totalShardsEarned || 0) + vipShards;
+        addPopup(booth.x, booth.y - 42, `⭐ VIP DELIGHTED! +${vipShards} 💎`, '#f59e0b');
+      }
+    }
+    return pay;
+  }
+
   function updateManagerActor(dt) {
     const mgr = sim.managerActor;
     if (mgr.hopTimer > 0) mgr.hopTimer = Math.max(0, mgr.hopTimer - dt);
@@ -831,7 +1322,6 @@
     const slipperMult = 1 + (state.gear.slippers || 0) * 0.12;
     const speed = 245 * perk.speedMult * strat.speedMult * slipperMult;
 
-    // Dump dirty dishes at Crystal Dish Tub via aisle route
     const dirtyCount = mgr.hands.filter((h) => h.kind === 'dishes').length;
     if (dirtyCount >= 2 || (dirtyCount > 0 && mgr.queue.length === 0)) {
       mgr.statusText = 'Bussing to Dish Tub';
@@ -875,19 +1365,23 @@
     }
 
     if (task.type === 'counter_order') {
-      const gIdx = sim.queueGuests.findIndex((g) => g.id === task.targetId);
+      const pIdx = sim.queueParties.findIndex((p) => p.id === task.targetId);
       const booth = sim.booths[task.boothId];
-      if (gIdx === -1 || !booth || booth.status !== 'empty') {
+      if (pIdx === -1 || !booth || booth.status !== 'empty') {
         if (booth && booth.claimedBy === 'manager') booth.claimedBy = null;
         mgr.queue.shift();
         return;
       }
       if (moveAroundTables(mgr, BAKERY_COUNTER_SPOT.x, BAKERY_COUNTER_SPOT.y, speed, dt)) {
-        const guest = sim.queueGuests.splice(gIdx, 1)[0];
-        const drink = DATA.drinks.find((d) => d.id === guest.drinkId) || DATA.drinks[0];
-        dispatchGuestFromCounterToBooth(guest, booth);
+        const party = sim.queueParties.splice(pIdx, 1)[0];
+        const icons = party.members
+          .map((m) => (DATA.drinks.find((d) => d.id === m.drinkId) || DATA.drinks[0]).icon)
+          .join('');
+        const paired = dispatchPartyFromCounterToBooth(party, booth);
         bumpCombo(70, 210);
-        addPopup(86, 195, `${drink.icon} → Booth #${booth.num}!`, '#8b5cf6');
+        const pastryNote = paired > 0 ? `+${paired}🥐` : '';
+        const label = party.size > 1 ? `Party ${party.size} (${icons}${pastryNote}) → #${booth.num}` : `${icons}${pastryNote} → #${booth.num}`;
+        addPopup(104, 195, label, '#8b5cf6');
         mgr.queue.shift();
       }
       return;
@@ -904,7 +1398,6 @@
       const cd = sim.counterDrinks[cdIdx];
       if (mgr.hands.length >= 2) {
         cd.claimedBy = null;
-        if (booth.claimedBy === 'manager') booth.claimedBy = null;
         addPopup(mgr.x, mgr.y - 24, 'Hands Full!', '#ef4444');
         mgr.queue.shift();
         return;
@@ -914,31 +1407,44 @@
         mgr.hands.push({ kind: 'drink', boothId: cd.boothId, drinkId: cd.drinkId });
         const stand = getBoothStandPoint(booth, mgr.x, mgr.y);
         mgr.queue[0] = { type: 'deliver_only', targetId: booth.id, x: stand.x, y: stand.y, label: `Deliver #${booth.num}` };
+
+        if (
+          mgr.hands.length < 2 &&
+          mgr.queue.length > 1 &&
+          mgr.queue[1].type === 'pickup_deliver' &&
+          mgr.queue[1].boothId === booth.id
+        ) {
+          const nextTask = mgr.queue[1];
+          mgr.queue[1] = mgr.queue[0];
+          mgr.queue[0] = nextTask;
+        }
       }
       return;
     }
 
     if (task.type === 'deliver_only') {
       const booth = sim.booths[task.targetId];
-      const handIdx = mgr.hands.findIndex((h) => h.kind === 'drink' && h.boothId === task.targetId);
-      if (!booth || (booth.status !== 'waitingDrink' && booth.status !== 'walkingToBooth') || handIdx === -1) {
-        if (booth && booth.claimedBy === 'manager') booth.claimedBy = null;
+      const matchingDrinks = mgr.hands.filter((h) => h.kind === 'drink' && h.boothId === task.targetId);
+      if (!booth || (booth.status !== 'waitingDrink' && booth.status !== 'walkingToBooth') || matchingDrinks.length === 0) {
         mgr.queue.shift();
         return;
       }
       if (moveAroundTables(mgr, task.x, task.y, speed, dt)) {
-        // Wait briefly if guest is still walking into the booth
         if (booth.status === 'walkingToBooth') return;
-        const item = mgr.hands.splice(handIdx, 1)[0];
-        booth.status = 'sipping';
-        booth.timer = 4.2;
-        booth.claimedBy = null;
-        const pay = getServePayout(item.drinkId);
-        state.starlight += pay.star;
-        state.serenity += pay.ser;
-        state.totalServed += 1;
+
+        let totalStar = 0;
+        let totalSer = 0;
+        for (let i = mgr.hands.length - 1; i >= 0; i--) {
+          const h = mgr.hands[i];
+          if (h.kind === 'drink' && h.boothId === task.targetId) {
+            mgr.hands.splice(i, 1);
+            const pay = applyDrinkDeliveredToBooth(booth, h.drinkId);
+            totalStar += pay.star;
+            totalSer += pay.ser;
+          }
+        }
         bumpCombo(booth.x, booth.y);
-        addPopup(booth.x, booth.y - 24, `+${fmt(pay.star)} ✨ +${fmt(pay.ser)} 💖`, '#f59e0b');
+        addPopup(booth.x, booth.y - 24, `+${fmt(totalStar)} ✨ +${fmt(totalSer)} 💖`, '#f59e0b');
         mgr.queue.shift();
       }
       return;
@@ -957,13 +1463,23 @@
         return;
       }
       if (moveAroundTables(mgr, task.x, task.y, speed, dt)) {
+        const partyMult = 1 + Math.max(0, (booth.partySize || 1) - 1) * 0.45;
+        const boothMult = getBoothOutputMultiplier(getBoothLevel(booth.id));
+        const dishtubMult = 1 + (state.furniture.dishtub || 0) * 0.15;
         booth.status = 'empty';
-        booth.guestType = null;
-        booth.drinkId = null;
+        booth.partySize = 0;
+        booth.seatedCount = 0;
+        booth.members = [];
+        booth.remainingDrinks = [];
+        booth.deliveredDrinks = [];
+        booth.pairedPastries = 0;
+        booth.hasVip = false;
+        booth.archetypeMult = 1.0;
         booth.claimedBy = null;
         mgr.hands.push({ kind: 'dishes', boothId: booth.id });
-        const tip = (8 + getSerenityPerSec() * 0.45) * sim.combo;
+        const tip = (8 + getSerenityPerSec() * 0.45) * partyMult * boothMult * dishtubMult * sim.combo;
         state.serenity += tip;
+        advanceQuestProgress('bus', 1);
         bumpCombo(booth.x, booth.y);
         addPopup(booth.x, booth.y - 24, `Cleared! +${fmt(tip)} 💖`, '#ec4899');
         mgr.queue.shift();
@@ -986,21 +1502,23 @@
     let slotIdx = 0;
     while (usedSlots.includes(slotIdx) && slotIdx < COUNTER_SLOTS.length - 1) slotIdx++;
     const slot = COUNTER_SLOTS[slotIdx];
+    const stackDepth = usedSlots.filter((idx) => idx === slotIdx).length;
     sim.counterDrinks.push({
       id: 'cd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       boothId,
       drinkId,
       slotIdx,
-      x: slot.x,
-      y: slot.y,
+      x: slot.x - stackDepth * 6,
+      y: slot.y - stackDepth * 5,
       claimedBy: null
     });
   }
 
-  // Autonomous Staff Angels
+  // Autonomous Staff Angels (With Lv.5 / Lv.10 / Lv.15 Skill Tree Behavior!)
   function updateStaffActors(dt) {
     const slipperMult = 1 + (state.gear.slippers || 0) * 0.12;
     const strat = getStrategy();
+    const aureliaTeamSpeed = (state.staff.aurelia || 0) >= 5 ? 1.15 : 1.0;
 
     DATA.staff.forEach((s) => {
       const lvl = state.staff[s.id] || 0;
@@ -1009,45 +1527,49 @@
 
       const look = state.staffLook[s.id] || {};
       const role = look.role || 'all';
-      const speed = (s.speed + (lvl - 1) * 14) * slipperMult * strat.speedMult;
+      const soraSpeedMult = s.id === 'sora' && lvl >= 5 ? 1.25 : 1.0;
+      const speed = (s.speed + (lvl - 1) * 14) * slipperMult * strat.speedMult * aureliaTeamSpeed * soraSpeedMult;
 
-      // Drop dirty dishes at Crystal Dish Tub via aisle route
-      if (actor.hands.some((h) => h.kind === 'dishes')) {
+      // Sora Lv.10 Dual-Bus Carry: waits until 2 dirty stacks (or no more dirty tables) before visiting Dish Tub
+      const maxDishes = s.id === 'sora' && lvl >= 10 ? 2 : 1;
+      const dishCount = actor.hands.filter((h) => h.kind === 'dishes').length;
+      const anyDirtyLeft = sim.booths.some((x, idx) => getBoothLevel(idx) > 0 && x.status === 'dirty' && !x.claimedBy);
+
+      if (dishCount >= maxDishes || (dishCount > 0 && !anyDirtyLeft && !actor.task)) {
         if (moveAroundTables(actor, DISHTUB_POS.x - 32, DISHTUB_POS.y + 6, speed, dt)) {
-          actor.hands = [];
+          actor.hands = actor.hands.filter((h) => h.kind !== 'dishes');
         }
         return;
       }
 
-      // Deliver held drink to booth's aisle stand point
-      const heldDrink = actor.hands.find((h) => h.kind === 'drink');
-      if (heldDrink) {
-        const booth = sim.booths[heldDrink.boothId];
+      // Deliver held drink(s) — Mina Lv.5 Dual-Tray carries up to 2 drinks for the same booth!
+      const heldDrinks = actor.hands.filter((h) => h.kind === 'drink');
+      if (heldDrinks.length > 0 && (!actor.task || actor.task.type !== 'deliver')) {
+        const targetBoothId = heldDrinks[0].boothId;
+        const booth = sim.booths[targetBoothId];
         if (!booth || (booth.status !== 'waitingDrink' && booth.status !== 'walkingToBooth')) {
-          actor.hands = [];
+          actor.hands = actor.hands.filter((h) => h.kind !== 'drink');
           return;
         }
-        if (!heldDrink.stand) {
-          heldDrink.stand = getBoothStandPoint(booth, actor.x, actor.y);
-        }
-        if (moveAroundTables(actor, heldDrink.stand.x, heldDrink.stand.y, speed, dt)) {
+        const stand = getBoothStandPoint(booth, actor.x, actor.y);
+        if (moveAroundTables(actor, stand.x, stand.y, speed, dt)) {
           if (booth.status === 'walkingToBooth') return;
-          actor.hands = [];
-          booth.status = 'sipping';
-          booth.timer = 4.5;
-          booth.claimedBy = null;
-          const pay = getServePayout(heldDrink.drinkId);
-          state.starlight += pay.star;
-          state.serenity += pay.ser;
-          state.totalServed += 1;
-          addPopup(booth.x, booth.y - 22, `+${fmt(pay.star)} ✨`, '#f59e0b');
+          let totalStar = 0;
+          for (let i = actor.hands.length - 1; i >= 0; i--) {
+            const h = actor.hands[i];
+            if (h.kind === 'drink' && h.boothId === targetBoothId) {
+              actor.hands.splice(i, 1);
+              const pay = applyDrinkDeliveredToBooth(booth, h.drinkId);
+              totalStar += pay.star;
+            }
+          }
+          addPopup(booth.x, booth.y - 22, `+${fmt(totalStar)} ✨`, '#f59e0b');
         }
         return;
       }
 
       // Assign an unclaimed task matching station role
       if (!actor.task) {
-        const activeCount = getActiveBoothCount();
         const orderOfOps =
           role === 'greeter'
             ? ['counter_order', 'deliver', 'bus']
@@ -1066,16 +1588,16 @@
               break;
             }
           } else if (op === 'counter_order') {
-            const g = sim.queueGuests.length > 0 && !sim.queueGuests[0].claimedBy ? sim.queueGuests[0] : null;
-            const b = findAvailableBooth();
-            if (g && b && Math.abs(g.y - QUEUE_FRONT_Y) < 18) {
-              g.claimedBy = s.id;
+            const p = sim.queueParties.length > 0 && !sim.queueParties[0].claimedBy ? sim.queueParties[0] : null;
+            const b = p ? findAvailableBoothForParty(p.size) : null;
+            if (p && b && Math.abs(p.y - QUEUE_FRONT_Y) < 18) {
+              p.claimedBy = s.id;
               b.claimedBy = s.id;
-              actor.task = { type: 'counter_order', guestId: g.id, boothId: b.id };
+              actor.task = { type: 'counter_order', partyId: p.id, boothId: b.id };
               break;
             }
           } else if (op === 'bus') {
-            const b = sim.booths.slice(0, activeCount).find((x) => x.status === 'dirty' && !x.claimedBy);
+            const b = sim.booths.find((x, idx) => getBoothLevel(idx) > 0 && x.status === 'dirty' && !x.claimedBy);
             if (b) {
               b.claimedBy = s.id;
               const stand = getBoothStandPoint(b, actor.x, actor.y);
@@ -1094,16 +1616,16 @@
 
       const t = actor.task;
       if (t.type === 'counter_order') {
-        const gIdx = sim.queueGuests.findIndex((g) => g.id === t.guestId);
+        const pIdx = sim.queueParties.findIndex((p) => p.id === t.partyId);
         const b = sim.booths[t.boothId];
-        if (gIdx === -1 || !b || b.status !== 'empty') {
+        if (pIdx === -1 || !b || b.status !== 'empty') {
           if (b && b.claimedBy === s.id) b.claimedBy = null;
           actor.task = null;
           return;
         }
         if (moveAroundTables(actor, BAKERY_COUNTER_SPOT.x + 26, BAKERY_COUNTER_SPOT.y, speed, dt)) {
-          const guest = sim.queueGuests.splice(gIdx, 1)[0];
-          dispatchGuestFromCounterToBooth(guest, b);
+          const party = sim.queueParties.splice(pIdx, 1)[0];
+          dispatchPartyFromCounterToBooth(party, b);
           actor.task = null;
         }
       } else if (t.type === 'deliver') {
@@ -1115,10 +1637,17 @@
         const cd = sim.counterDrinks[cdIdx];
         if (moveAroundTables(actor, cd.x, cd.y + 8, speed, dt)) {
           sim.counterDrinks.splice(cdIdx, 1);
-          const booth = sim.booths[cd.boothId];
-          const stand = booth ? getBoothStandPoint(booth, actor.x, actor.y) : null;
-          actor.hands.push({ kind: 'drink', boothId: cd.boothId, drinkId: cd.drinkId, stand });
+          actor.hands.push({ kind: 'drink', boothId: cd.boothId, drinkId: cd.drinkId });
           actor.task = null;
+
+          // Mina Lv.5 Dual-Tray Carry: grab a 2nd drink for the same booth if available!
+          if (s.id === 'mina' && lvl >= 5 && actor.hands.length < 2) {
+            const secondCd = sim.counterDrinks.find((c) => !c.claimedBy && c.boothId === cd.boothId);
+            if (secondCd) {
+              secondCd.claimedBy = s.id;
+              actor.task = { type: 'deliver', cdId: secondCd.id, boothId: secondCd.boothId };
+            }
+          }
         }
       } else if (t.type === 'bus') {
         const b = sim.booths[t.boothId];
@@ -1128,12 +1657,28 @@
           return;
         }
         if (moveAroundTables(actor, t.stand.x, t.stand.y, speed, dt)) {
+          const partyMult = 1 + Math.max(0, (b.partySize || 1) - 1) * 0.45;
+          const boothMult = getBoothOutputMultiplier(getBoothLevel(b.id));
+          const dishtubMult = 1 + (state.furniture.dishtub || 0) * 0.15;
           b.status = 'empty';
-          b.guestType = null;
-          b.drinkId = null;
+          b.partySize = 0;
+          b.seatedCount = 0;
+          b.members = [];
+          b.remainingDrinks = [];
+          b.deliveredDrinks = [];
+          b.pairedPastries = 0;
+          b.hasVip = false;
+          b.archetypeMult = 1.0;
           b.claimedBy = null;
-          actor.hands.push({ kind: 'dishes', boothId: b.id });
-          state.serenity += 6 + getSerenityPerSec() * 0.35;
+          state.serenity += (6 + getSerenityPerSec() * 0.35) * partyMult * boothMult * dishtubMult;
+          advanceQuestProgress('bus', 1);
+
+          // Sora Lv.15 Instant Polish: dishes vanish into sparkles without needing a Dish Tub run!
+          if (s.id === 'sora' && lvl >= 15) {
+            addPopup(b.x, b.y - 20, '✨ Instant Polish!', '#8b5cf6');
+          } else {
+            actor.hands.push({ kind: 'dishes', boothId: b.id });
+          }
           actor.task = null;
         }
       }
@@ -1147,44 +1692,108 @@
     state.starlight += getStarlightPerSec() * surgeMult * dt;
     state.serenity += getSerenityPerSec() * dt;
 
+    // 1. Bakery Oven Progression + Pip Lv.10 Auto-Bake
+    const maxPastries = getPastryCaseCapacity();
+    if ((state.staff.pip || 0) >= 10 && state.pastryStock < 2 && state.ovenBatches === 0) {
+      queuePastryBatch(true);
+    }
+    if (state.ovenBatches > 0) {
+      const bakeDur = getOvenBakeDuration();
+      state.ovenTimer += dt;
+      if (state.ovenTimer >= bakeDur) {
+        state.ovenTimer = 0;
+        state.ovenBatches = Math.max(0, state.ovenBatches - 1);
+        const yieldCount = CFG.pastryBatchYield || 3;
+        state.pastryStock = Math.min(maxPastries, state.pastryStock + yieldCount);
+        addPopup(175, 155, `+${yieldCount} 🥐 Fresh!`, '#ec4899');
+      }
+    }
+
+    // 2. Mina Lv.15 Auto-Brew Surge
+    if ((state.staff.mina || 0) >= 15) {
+      sim.minaAutoSurgeTimer -= dt;
+      if (sim.minaAutoSurgeTimer <= 0) {
+        sim.minaAutoSurgeTimer = 26.0;
+        sim.brewSurgeTimer = Math.max(sim.brewSurgeTimer, 8.0);
+        addPopup(480, 96, '⚡ Mina Auto-Surge!', '#f59e0b');
+      }
+    }
+
+    // 3. Event Charge & Rush Timer
+    if (sim.rushTimer > 0) {
+      sim.rushTimer = Math.max(0, sim.rushTimer - dt);
+    } else if (sim.eventCharge < 100) {
+      sim.eventCharge = Math.min(100, sim.eventCharge + dt * 1.65); // Charges every ~60s
+    }
+
+    // 4. Benign Random Sky Events
+    if (sim.skyEvent) {
+      sim.skyEvent.timer -= dt;
+      if (sim.skyEvent.timer <= 0) {
+        sim.skyEvent = null;
+        sim.skyCooldown = 48.0;
+      }
+    } else {
+      sim.skyCooldown -= dt;
+      if (sim.skyCooldown <= 0) {
+        const events = [
+          { id: 'shooting_stars', name: '🌠 Shooting Stars (2× ✨)', icon: '🌠' },
+          { id: 'rainbow_mist',   name: '🌈 Rainbow Mist (2× 💖)',   icon: '🌈' },
+          { id: 'sunbeam',        name: '☀️ Sunbeam Bloom (2× Oven)', icon: '☀️' }
+        ];
+        const chosen = events[Math.floor(Math.random() * events.length)];
+        const extraDur = (state.blessings.sky_prism || 0) * 10;
+        sim.skyEvent = Object.assign({}, chosen, { timer: 28 + extraDur });
+        addPopup(420, 125, `${chosen.name}!`, '#7c3aed');
+      }
+    }
+
     if (sim.comboTimer > 0) {
       sim.comboTimer -= dt;
       if (sim.comboTimer <= 0) sim.combo = 1.0;
     }
 
-    // Spawn celestial guests entering on the left
+    // 5. Spawn Solo / Group Parties (2x faster during Rush Wave)
     sim.spawnTimer -= dt;
     if (sim.spawnTimer <= 0) {
-      spawnGuest();
-      sim.spawnTimer = Math.max(2.2, 5.2 - getActiveBoothCount() * 0.45);
+      spawnParty(false);
+      const baseSpawn = Math.max(2.6, 5.5 - getUnlockedBoothCount() * 0.45);
+      sim.spawnTimer = sim.rushTimer > 0 ? baseSpawn * 0.48 : baseSpawn;
     }
 
-    // Smoothly advance left-side queue line up toward the bakery counter
-    sim.queueGuests.forEach((g, idx) => {
+    sim.queueParties.forEach((p, idx) => {
       const targetY = QUEUE_FRONT_Y + idx * QUEUE_SPACING;
-      if (g.y > targetY) {
-        g.y = Math.max(targetY, g.y - 135 * dt);
-      } else if (g.y < targetY) {
-        g.y = Math.min(targetY, g.y + 135 * dt);
+      if (p.y > targetY) {
+        p.y = Math.max(targetY, p.y - 140 * dt);
+      } else if (p.y < targetY) {
+        p.y = Math.min(targetY, p.y + 140 * dt);
       }
     });
 
-    // Advance NPCs walking from the bakery counter around the tables to their assigned booth
+    const guestWalkSpeed = sim.skyEvent && sim.skyEvent.id === 'rainbow_mist' ? 195 : 155;
     for (let i = sim.walkingGuests.length - 1; i >= 0; i--) {
       const wg = sim.walkingGuests[i];
+      if (wg.delay > 0) {
+        wg.delay -= dt;
+        continue;
+      }
       const booth = sim.booths[wg.boothId];
       if (!booth) {
         sim.walkingGuests.splice(i, 1);
         continue;
       }
       const stand = getBoothStandPoint(booth, wg.x, wg.y);
-      if (moveAroundTables(wg, stand.x, stand.y, 155, dt)) {
-        booth.status = 'waitingDrink';
+      if (moveAroundTables(wg, stand.x, stand.y, guestWalkSpeed, dt)) {
+        booth.seatedCount = Math.min(booth.partySize, (booth.seatedCount || 0) + 1);
+        if (booth.seatedCount >= booth.partySize && booth.status === 'walkingToBooth') {
+          booth.status = booth.remainingDrinks.length === 0 ? 'sipping' : 'waitingDrink';
+          if (booth.status === 'sipping') booth.timer = 4.4;
+        }
         sim.walkingGuests.splice(i, 1);
       }
     }
 
-    // Spawn Golden Feather Wisps strictly in open aisle space
+    // 6. Golden Feather Wisps (more frequent during Sunbeam Bloom)
     sim.wispTimer -= dt;
     if (sim.wispTimer <= 0 && sim.wisps.length < 2) {
       const aisleSpot = AISLE_NODES[Math.floor(Math.random() * Math.min(12, AISLE_NODES.length))];
@@ -1196,7 +1805,8 @@
         vy: (Math.random() - 0.5) * 16,
         life: 14
       });
-      sim.wispTimer = 16 + Math.random() * 8;
+      const sunbeamActive = sim.skyEvent && sim.skyEvent.id === 'sunbeam';
+      sim.wispTimer = sunbeamActive ? 8 + Math.random() * 4 : 16 + Math.random() * 8;
     }
 
     for (let i = sim.wisps.length - 1; i >= 0; i--) {
@@ -1214,8 +1824,8 @@
       if (w.life <= 0) sim.wisps.splice(i, 1);
     }
 
-    const activeCount = getActiveBoothCount();
-    for (let i = 0; i < activeCount; i++) {
+    for (let i = 0; i < 6; i++) {
+      if (getBoothLevel(i) <= 0) continue;
       const b = sim.booths[i];
       if (b.status === 'sipping') {
         b.timer -= dt;
@@ -1239,7 +1849,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 7. 2.5D BAKERY & DINER DASH CANVAS RENDERER
+  // 7. 2.5D BAKERY, VENUE DÉCOR, SKY EVENTS & TIERED SEATING RENDERER
   // ---------------------------------------------------------------------------
   const canvas = document.getElementById('cafeCanvas');
   const ctx = canvas.getContext('2d');
@@ -1279,23 +1889,31 @@
     const hairStroke = shadeHexColor(hairFill, -22);
     const hasBun = hairStyle === 'Cloud Bun';
 
-    // 1. Soft Ground Shadow
-    targetCtx.fillStyle = 'rgba(59, 45, 74, 0.16)';
-    targetCtx.beginPath();
-    targetCtx.ellipse(0, 4, 20, 7, 0, 0, Math.PI * 2);
-    targetCtx.fill();
+    // 1. Soft Ground Shadow (Golden aura if VIP Critic)
+    if (look.isVip) {
+      targetCtx.fillStyle = 'rgba(250, 204, 21, 0.42)';
+      targetCtx.beginPath();
+      targetCtx.ellipse(0, 4, 24, 9, 0, 0, Math.PI * 2);
+      targetCtx.fill();
+    } else {
+      targetCtx.fillStyle = 'rgba(59, 45, 74, 0.16)';
+      targetCtx.beginPath();
+      targetCtx.ellipse(0, 4, 20, 7, 0, 0, Math.PI * 2);
+      targetCtx.fill();
+    }
 
-    // 2. Angel Wings (Behind hair & body)
-    targetCtx.fillStyle = '#ffffff';
-    targetCtx.strokeStyle = '#ddd6fe';
+    // 2. Angel Wings
+    const isSilkWings = look.wings === 'Seraphim Silk';
+    targetCtx.fillStyle = isSilkWings ? '#fef3c7' : '#ffffff';
+    targetCtx.strokeStyle = isSilkWings ? '#f59e0b' : '#ddd6fe';
     targetCtx.lineWidth = 2;
-    const wingSpan = look.wings === 'Seraph Tri-Wing' ? 32 : look.wings === 'Mini Fluff' ? 20 : 26;
+    const wingSpan = look.wings === 'Seraph Tri-Wing' || isSilkWings ? 32 : look.wings === 'Mini Fluff' ? 20 : 26;
     [-1, 1].forEach((dir) => {
       targetCtx.beginPath();
       targetCtx.ellipse(dir * (wingSpan * 0.65), -28, wingSpan * 0.55, 11, dir * -0.35, 0, Math.PI * 2);
       targetCtx.fill();
       targetCtx.stroke();
-      if (look.wings === 'Seraph Tri-Wing') {
+      if (look.wings === 'Seraph Tri-Wing' || isSilkWings) {
         targetCtx.beginPath();
         targetCtx.ellipse(dir * (wingSpan * 0.52), -20, wingSpan * 0.42, 8, dir * -0.15, 0, Math.PI * 2);
         targetCtx.fill();
@@ -1303,13 +1921,12 @@
       }
     });
 
-    // 3. Back Hair Layer (Rendered behind torso & head so it never clips across face/outfit)
+    // 3. Back Hair Layer
     targetCtx.fillStyle = hairFill;
     targetCtx.strokeStyle = hairStroke;
     targetCtx.lineWidth = 1.6;
 
     if (hairStyle === 'Long Waves') {
-      // Flowing back curtain reaching waist behind shoulders
       targetCtx.beginPath();
       targetCtx.moveTo(-17, -50);
       targetCtx.bezierCurveTo(-24, -36, -25, -20, -20, -11);
@@ -1320,7 +1937,6 @@
       targetCtx.fill();
       targetCtx.stroke();
     } else if (hairStyle === 'Twin Curls') {
-      // Bouncy twin spiral curls anchored behind the ears/shoulders
       [-1, 1].forEach((dir) => {
         targetCtx.beginPath();
         targetCtx.ellipse(dir * 18.5, -42, 6.5, 9, dir * 0.22, 0, Math.PI * 2);
@@ -1333,7 +1949,6 @@
         targetCtx.stroke();
       });
     } else if (hairStyle === 'Fluffy Bob') {
-      // Rounded voluminous back-bob silhouette hugging the lower head
       targetCtx.beginPath();
       targetCtx.arc(0, -47, 19.5, Math.PI * 0.12, Math.PI * 0.88);
       targetCtx.quadraticCurveTo(-21, -35, -18, -48);
@@ -1343,7 +1958,6 @@
       targetCtx.fill();
       targetCtx.stroke();
     } else if (hairStyle === 'Cloud Bun') {
-      // Soft 3-puff cloud bun perched cleanly on top of the crown
       targetCtx.beginPath();
       targetCtx.arc(-5.5, -66.5, 5.5, 0, Math.PI * 2);
       targetCtx.arc(5.5, -66.5, 5.5, 0, Math.PI * 2);
@@ -1351,7 +1965,6 @@
       targetCtx.fill();
       targetCtx.stroke();
     } else {
-      // Short Crop: neat tapered back nape
       targetCtx.beginPath();
       targetCtx.arc(0, -48, 17.5, Math.PI * 0.85, Math.PI * 2.15);
       targetCtx.fill();
@@ -1367,7 +1980,6 @@
     targetCtx.closePath();
     targetCtx.fill();
 
-    // White frilly apron
     targetCtx.fillStyle = '#ffffff';
     targetCtx.beginPath();
     targetCtx.roundRect(-9, -29, 18, 17, 4);
@@ -1379,7 +1991,7 @@
     targetCtx.arc(0, -47, 16, 0, Math.PI * 2);
     targetCtx.fill();
 
-    // 6. Facial Features (Eyes, Blush, Mouth)
+    // 6. Facial Features
     targetCtx.fillStyle = '#3b2d4a';
     if (look.expression === 'Cozy Calm') {
       targetCtx.strokeStyle = '#3b2d4a';
@@ -1401,14 +2013,12 @@
       targetCtx.fill();
     }
 
-    // Rosy cheeks
     targetCtx.fillStyle = 'rgba(244, 114, 182, 0.45)';
     targetCtx.beginPath();
     targetCtx.arc(-9, -42, 3, 0, Math.PI * 2);
     targetCtx.arc(9, -42, 3, 0, Math.PI * 2);
     targetCtx.fill();
 
-    // Mouth
     targetCtx.strokeStyle = '#3b2d4a';
     targetCtx.lineWidth = 1.6;
     targetCtx.beginPath();
@@ -1420,12 +2030,11 @@
     }
     targetCtx.stroke();
 
-    // 7. Front Hair Cap, Bangs & Side-Framing Locks (Strictly above eyes at y=-46)
+    // 7. Front Hair Cap, Bangs & Side-Framing Locks
     targetCtx.fillStyle = hairFill;
     targetCtx.strokeStyle = hairStroke;
     targetCtx.lineWidth = 1.4;
 
-    // Sculpted crown & scalloped bangs resting cleanly on the forehead (lowest tip y = -49.5)
     targetCtx.beginPath();
     targetCtx.arc(0, -49, 17, Math.PI * 1.02, Math.PI * 1.98);
     targetCtx.quadraticCurveTo(13, -49.5, 8.5, -52.5);
@@ -1437,7 +2046,6 @@
     targetCtx.stroke();
 
     if (hairStyle === 'Fluffy Bob') {
-      // Inward-curled cheek-framing bob tips outside the face contour
       [-1, 1].forEach((dir) => {
         targetCtx.beginPath();
         targetCtx.moveTo(dir * 15.5, -51);
@@ -1448,7 +2056,6 @@
         targetCtx.stroke();
       });
     } else if (hairStyle === 'Long Waves') {
-      // Slender face-framing front locks draping down past the collar outside the apron
       [-1, 1].forEach((dir) => {
         targetCtx.beginPath();
         targetCtx.moveTo(dir * 15, -51);
@@ -1459,7 +2066,6 @@
         targetCtx.stroke();
       });
     } else if (hairStyle === 'Short Crop') {
-      // Neat tapered sideburns tucked beside the temples
       [-1, 1].forEach((dir) => {
         targetCtx.beginPath();
         targetCtx.moveTo(dir * 15.5, -51);
@@ -1470,15 +2076,15 @@
       });
     }
 
-    // 8. Headwear (Adjusted cleanly so it never clips through Cloud Bun or bangs)
-    if (look.headwear === 'Mini Crown') {
+    // 8. Headwear (Includes VIP unlocks: Critic Beret & Comet Tiara)
+    if (look.headwear === 'Mini Crown' || look.headwear === 'Comet Tiara') {
       const crownY = hasBun ? -59.5 : -63;
       const crownScale = hasBun ? 0.85 : 1;
       targetCtx.save();
       targetCtx.translate(0, crownY);
       targetCtx.scale(crownScale, crownScale);
-      targetCtx.fillStyle = '#fbbf24';
-      targetCtx.strokeStyle = '#b45309';
+      targetCtx.fillStyle = look.headwear === 'Comet Tiara' ? '#38bdf8' : '#fbbf24';
+      targetCtx.strokeStyle = look.headwear === 'Comet Tiara' ? '#1d4ed8' : '#b45309';
       targetCtx.lineWidth = 1.2;
       targetCtx.beginPath();
       targetCtx.moveTo(-7, 0);
@@ -1490,8 +2096,16 @@
       targetCtx.fill();
       targetCtx.stroke();
       targetCtx.restore();
+    } else if (look.headwear === 'Critic Beret') {
+      const beretY = hasBun ? -59 : -62;
+      targetCtx.fillStyle = '#8b5cf6';
+      targetCtx.strokeStyle = '#4c1d95';
+      targetCtx.lineWidth = 1.2;
+      targetCtx.beginPath();
+      targetCtx.ellipse(2, beretY, 12, 5.5, 0.18, 0, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.stroke();
     } else if (look.headwear === 'Ribbon Bow') {
-      // Placed at the base of the bun when Cloud Bun is active, or on the crown otherwise
       const bowY = hasBun ? -61 : -63.5;
       targetCtx.fillStyle = '#ec4899';
       targetCtx.strokeStyle = '#9d174d';
@@ -1513,7 +2127,6 @@
       targetCtx.fill();
       targetCtx.stroke();
     } else if (look.headwear === 'Star Clip') {
-      // Cute golden star hairpin clipped cleanly on the left temple fringe
       targetCtx.save();
       targetCtx.translate(-11.5, -54.5);
       targetCtx.fillStyle = '#fde047';
@@ -1537,20 +2150,28 @@
       targetCtx.restore();
     }
 
-    // 9. Floating Halo (Lifted slightly when Cloud Bun is active so it never clips the bun)
+    // 9. Floating Halo (Includes VIP Astral Prism)
     const haloY = hasBun ? -81 : -76;
-    targetCtx.strokeStyle = look.halo === 'Starry Halo' ? '#38bdf8' : look.halo === 'Heart Halo' ? '#f472b6' : '#fbbf24';
+    targetCtx.strokeStyle =
+      look.halo === 'Starry Halo'
+        ? '#38bdf8'
+        : look.halo === 'Heart Halo'
+        ? '#f472b6'
+        : look.halo === 'Astral Prism'
+        ? '#a855f7'
+        : '#fbbf24';
     targetCtx.lineWidth = 2.5;
     targetCtx.beginPath();
     targetCtx.ellipse(0, haloY, 12, 3.8, 0, 0, Math.PI * 2);
     targetCtx.stroke();
 
-    if (look.halo === 'Double Ring') {
+    if (look.halo === 'Double Ring' || look.halo === 'Astral Prism') {
       targetCtx.lineWidth = 1.6;
       targetCtx.beginPath();
       targetCtx.ellipse(0, haloY - 4, 9, 2.8, 0, 0, Math.PI * 2);
       targetCtx.stroke();
-    } else if (look.halo === 'Starry Halo') {
+    }
+    if (look.halo === 'Starry Halo' || look.halo === 'Astral Prism') {
       targetCtx.fillStyle = '#fde047';
       targetCtx.beginPath();
       targetCtx.arc(-13, haloY, 2.2, 0, Math.PI * 2);
@@ -1568,14 +2189,13 @@
 
   function drawMenuBoard() {
     const bx = 18;
-    const by = 46;
+    const by = 40;
     const bw = 208;
-    const bh = 104;
+    const bh = 114;
 
     if (loadedSprites.menu_board) {
       ctx.drawImage(loadedSprites.menu_board, bx, by, bw, bh);
     } else {
-      // Gilded wooden frame + cozy chalkboard backing behind the bakery counter
       ctx.fillStyle = '#78350f';
       ctx.beginPath();
       ctx.roundRect(bx, by, bw, bh, 10);
@@ -1590,44 +2210,43 @@
       ctx.fill();
     }
 
-    // Menu Board Header
     ctx.fillStyle = '#fde68a';
-    ctx.font = 'bold 10px Trebuchet MS, sans-serif';
+    ctx.font = 'bold 9.5px Trebuchet MS, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('📋 BAKERY & CAFÉ MENU', bx + bw / 2, by + 17);
+    ctx.fillText('📋 BAKERY & VENUE MENU', bx + bw / 2, by + 16);
 
-    // List all 5 menu choices — highlighting unlocked items & showing locked slots
-    DATA.drinks.forEach((d, idx) => {
-      const rowY = by + 31 + idx * 14.5;
+    // Show 5 core drinks + 2 venue-exclusive specials for current location
+    const visibleDrinks = DATA.drinks.filter((d) => !d.venueId || d.venueId === state.locationId);
+    visibleDrinks.forEach((d, idx) => {
+      const rowY = by + 29 + idx * 12;
       const lvl = state.drinks[d.id] || 0;
       const unlocked = lvl > 0;
       const isFeatured = state.featuredDrink === d.id;
 
       ctx.textAlign = 'left';
       if (unlocked) {
-        ctx.fillStyle = isFeatured ? '#fde047' : '#fdf4ff';
-        ctx.font = isFeatured ? 'bold 10px Trebuchet MS, sans-serif' : '10px Trebuchet MS, sans-serif';
+        ctx.fillStyle = isFeatured ? '#fde047' : d.venueId ? '#c4b5fd' : '#fdf4ff';
+        ctx.font = isFeatured ? 'bold 9.5px Trebuchet MS, sans-serif' : '9.5px Trebuchet MS, sans-serif';
         const label = `${d.icon} ${d.name}${isFeatured ? ' ★' : ''}`;
-        ctx.fillText(label, bx + 11, rowY);
+        ctx.fillText(label, bx + 10, rowY);
 
         ctx.textAlign = 'right';
         ctx.fillStyle = '#6ee7b7';
-        ctx.font = 'bold 9.5px sans-serif';
-        ctx.fillText(`${fmt(d.baseVal * lvl)}✨`, bx + bw - 11, rowY);
+        ctx.font = 'bold 9px sans-serif';
+        ctx.fillText(`${fmt(d.baseVal * lvl)}✨`, bx + bw - 10, rowY);
       } else {
         ctx.fillStyle = '#7c6f91';
-        ctx.font = 'italic 9.5px Trebuchet MS, sans-serif';
-        ctx.fillText(`🔒 ??? (Locked)`, bx + 13, rowY);
+        ctx.font = 'italic 9px Trebuchet MS, sans-serif';
+        ctx.fillText(`🔒 ${d.venueId ? d.venueTag + ' Special' : '??? (Locked)'}`, bx + 12, rowY);
       }
     });
   }
 
   function drawBakeryCounterAndPastryCase() {
-    // 1. Half-Height Bakery Order Counter (left side: x=20..118, y=174..218)
+    // 1. Half-Height Bakery Order Counter (left side: x=20..118)
     if (loadedSprites.bakery_counter) {
       ctx.drawImage(loadedSprites.bakery_counter, 20, 170, 98, 52);
     } else {
-      // Half-height warm oak body
       ctx.fillStyle = '#d97706';
       ctx.strokeStyle = '#92400e';
       ctx.lineWidth = 2;
@@ -1636,7 +2255,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // Vertical wood slats on half-height counter
       ctx.strokeStyle = '#b45309';
       ctx.lineWidth = 1.5;
       [42, 66, 90].forEach((sx) => {
@@ -1646,7 +2264,6 @@
         ctx.stroke();
       });
 
-      // Cream marble counter top
       ctx.fillStyle = '#fffbeb';
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 2;
@@ -1655,7 +2272,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // Cute pastel register & order bell on top
       ctx.fillStyle = '#f472b6';
       ctx.beginPath();
       ctx.roundRect(36, 162, 22, 13, 4);
@@ -1666,11 +2282,11 @@
       ctx.fill();
     }
 
-    // 2. Glass Baked Goods Display Case attached to the right (x=118..228, y=166..218)
+    // 2. Glass Baked Goods Display Case + Mini Cloud Oven (x=118..228)
     if (loadedSprites.pastry_case) {
       ctx.drawImage(loadedSprites.pastry_case, 118, 164, 110, 56);
     } else {
-      // Base cabinet
+      // Base cabinet with mini glowing oven door on the right end
       ctx.fillStyle = '#f59e0b';
       ctx.strokeStyle = '#92400e';
       ctx.lineWidth = 2;
@@ -1678,6 +2294,17 @@
       ctx.roundRect(118, 198, 110, 20, [0, 4, 10, 0]);
       ctx.fill();
       ctx.stroke();
+
+      // Oven window indicator
+      ctx.fillStyle = state.ovenBatches > 0 ? '#fef08a' : '#451a03';
+      ctx.beginPath();
+      ctx.roundRect(194, 201, 28, 14, 3);
+      ctx.fill();
+      if (state.ovenBatches > 0) {
+        const pct = Math.min(1, state.ovenTimer / getOvenBakeDuration());
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(195, 212, 26 * pct, 3);
+      }
 
       // Glass display dome / case
       const glassGrad = ctx.createLinearGradient(118, 164, 228, 198);
@@ -1699,23 +2326,48 @@
       ctx.lineTo(224, 182);
       ctx.stroke();
 
-      // Baked goods inside the case (top shelf & bottom shelf)
+      // Render stocked pastries dynamically based on state.pastryStock!
       ctx.font = '13px sans-serif';
       ctx.textAlign = 'center';
-      const topPastries = ['🥐', '🧁', '🍩'];
-      topPastries.forEach((icon, i) => ctx.fillText(icon, 138 + i * 34, 179));
+      const pastryIcons = ['🥐', '🧁', '🍩', '🍰', '🥧', '🍪'];
+      const displayCount = Math.min(6, state.pastryStock);
+      for (let i = 0; i < displayCount; i++) {
+        const px = 138 + (i % 3) * 34;
+        const py = i < 3 ? 179 : 196;
+        ctx.fillText(pastryIcons[i], px, py);
+      }
 
-      const botPastries = ['🍰', '🥧', '🍪'];
-      botPastries.forEach((icon, i) => ctx.fillText(icon, 138 + i * 34, 196));
+      // Stock & Oven badge above case
+      ctx.fillStyle = state.pastryStock > 0 ? '#92400e' : '#be123c';
+      ctx.font = 'bold 9px sans-serif';
+      const ovenTag = state.ovenBatches > 0 ? ` 🔥+${state.ovenBatches}` : '';
+      ctx.fillText(`🥐 ${state.pastryStock}/${getPastryCaseCapacity()}${ovenTag}`, 173, 160);
     }
   }
 
-  function drawSingleBooth(b, idx, activeCount) {
-    const unlocked = idx < activeCount;
+  function drawDeliveredCups(b, cupPositions) {
+    if (!b.deliveredDrinks || b.deliveredDrinks.length === 0) return;
+    if (b.status !== 'waitingDrink' && b.status !== 'sipping') return;
+    ctx.font = '12px sans-serif';
+    ctx.textAlign = 'center';
+    b.deliveredDrinks.forEach((dId, cIdx) => {
+      const dObj = DATA.drinks.find((x) => x.id === dId) || DATA.drinks[0];
+      const cp = cupPositions[cIdx] || { x: 0, y: 2 };
+      ctx.fillText(dObj.icon, cp.x, cp.y);
+    });
+    // Show paired pastry on the table if stocked!
+    if (b.pairedPastries > 0) {
+      ctx.font = '11px sans-serif';
+      ctx.fillText('🥐', 0, -5);
+    }
+  }
+
+  function drawSingleBooth(b, idx) {
+    const level = getBoothLevel(idx);
     ctx.save();
     ctx.translate(b.x, b.y);
 
-    if (!unlocked) {
+    if (level <= 0) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
       ctx.strokeStyle = '#cbd5e1';
       ctx.setLineDash([5, 5]);
@@ -1727,93 +2379,346 @@
       ctx.fillStyle = '#64748b';
       ctx.font = 'bold 11px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`Booth #${b.num} (Locked)`, 0, 4);
+      ctx.fillText(`Spot #${b.num} (Locked)`, 0, 4);
       ctx.restore();
       return;
     }
 
-    // Plush Booth Sofas
-    ctx.fillStyle = '#f472b6';
-    ctx.beginPath();
-    ctx.roundRect(-52, -32, 104, 22, 8);
-    ctx.roundRect(-52, 12, 104, 22, 8);
-    ctx.fill();
+    const seatedTotal = b.status === 'walkingToBooth' ? (b.seatedCount || 0) : (b.partySize || 0);
+    const hasGuests = b.status === 'walkingToBooth' || b.status === 'waitingDrink' || b.status === 'sipping';
 
-    // Table Top
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#e9d5ff';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.roundRect(-48, -14, 96, 30, 8);
-    ctx.fill();
-    ctx.stroke();
-
-    // Booth Number Badge
-    ctx.fillStyle = '#6d28d9';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`#${b.num}`, 0, 5);
-
-    // Seated Guest (appears once guest finishes walking from bakery counter to booth)
-    if (b.status === 'waitingDrink' || b.status === 'sipping') {
-      drawChibiCharacter(
-        ctx,
-        -24,
-        -6,
-        {
-          skin: '#ffe7d6',
-          hairColor: '#fef08a',
-          hairStyle: 'Cloud Bun',
-          outfitColor: '#60a5fa',
-          halo: 'Classic Gold',
-          wings: 'Mini Fluff'
-        },
-        { scale: 0.72, spriteKey: b.guestType }
-      );
-    }
-
-    // Status Comic Speech Bubble
-    if (b.status === 'walkingToBooth') {
-      ctx.fillStyle = '#f3e8ff';
+    if (level === 1) {
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.14)';
       ctx.beginPath();
-      ctx.roundRect(-24, -56, 56, 20, 9);
+      ctx.ellipse(0, 6, 52, 26, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#6d28d9';
-      ctx.font = 'bold 10px sans-serif';
-      ctx.fillText('Reserved', 4, -43);
-    } else if (b.status === 'waitingDrink') {
-      const d = DATA.drinks.find((x) => x.id === b.drinkId) || DATA.drinks[0];
+
+      [-31, 31].forEach((sx) => {
+        ctx.fillStyle = '#f9a8d4';
+        ctx.strokeStyle = '#db2777';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(sx, 8, 12, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+
       ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#8b5cf6';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.roundRect(-18, -62, 54, 24, 10);
+      ctx.ellipse(0, 2, 24, 17, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.font = '14px sans-serif';
-      ctx.fillText(d.icon, 9, -45);
+
+      ctx.fillStyle = '#92400e';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`#${b.num}`, 0, 6);
+
+      drawDeliveredCups(b, TIER1_CUPS);
+
+      if (hasGuests) {
+        for (let sIdx = 0; sIdx < Math.min(2, seatedTotal); sIdx++) {
+          const member = b.members[sIdx];
+          const seat = TIER1_SEATS[sIdx];
+          if (member && seat) {
+            drawChibiCharacter(ctx, seat.x, seat.y, member, { scale: 0.68, spriteKey: member.spriteKey });
+          }
+        }
+      }
+    } else if (level === 2) {
+      ctx.fillStyle = 'rgba(139, 92, 246, 0.14)';
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 55, 32, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      [-26, 26].forEach((cx, cIdx) => {
+        ctx.fillStyle = '#c4b5fd';
+        ctx.strokeStyle = '#7c3aed';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(cx, -14, 13, 9, cIdx === 0 ? -0.35 : 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+
+      if (hasGuests) {
+        for (let sIdx = 0; sIdx < Math.min(2, seatedTotal); sIdx++) {
+          const member = b.members[sIdx];
+          const seat = TIER2_SEATS[sIdx];
+          if (member && seat) {
+            drawChibiCharacter(ctx, seat.x, seat.y, member, { scale: 0.68, spriteKey: member.spriteKey });
+          }
+        }
+      }
+
+      ctx.fillStyle = '#fffbeb';
+      ctx.strokeStyle = '#8b5cf6';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(-13, -4, 18, 0, Math.PI * 2);
+      ctx.arc(13, -4, 18, 0, Math.PI * 2);
+      ctx.arc(0, 10, 18, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(-13, -4, 18, Math.PI * 0.62, Math.PI * 1.92);
+      ctx.arc(13, -4, 18, Math.PI * 1.08, Math.PI * 0.38);
+      ctx.arc(0, 10, 18, Math.PI * 0.08, Math.PI * 0.92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#6d28d9';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`#${b.num}`, 0, 5);
+
+      drawDeliveredCups(b, TIER2_CUPS);
+
+      ctx.fillStyle = '#c4b5fd';
+      ctx.strokeStyle = '#7c3aed';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(0, 29, 14, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (hasGuests && seatedTotal >= 3 && b.members[2]) {
+        const seat = TIER2_SEATS[2];
+        drawChibiCharacter(ctx, seat.x, seat.y, b.members[2], { scale: 0.68, spriteKey: b.members[2].spriteKey });
+      }
+    } else {
+      const isTier4Plus = level >= 4;
+      const sofaFill = isTier4Plus ? '#ec4899' : '#f472b6';
+      const tableBorder = isTier4Plus ? '#f59e0b' : '#e9d5ff';
+
+      ctx.fillStyle = sofaFill;
+      ctx.beginPath();
+      ctx.roundRect(-52, -32, 104, 22, 8);
+      ctx.fill();
+      if (isTier4Plus) {
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+
+      if (hasGuests) {
+        for (let sIdx = 0; sIdx < Math.min(2, seatedTotal); sIdx++) {
+          const member = b.members[sIdx];
+          const seat = TIER3_SEATS[sIdx];
+          if (member && seat) {
+            drawChibiCharacter(ctx, seat.x, seat.y, member, { scale: 0.68, spriteKey: member.spriteKey });
+          }
+        }
+      }
+
+      ctx.fillStyle = isTier4Plus ? '#fffbeb' : '#ffffff';
+      ctx.strokeStyle = tableBorder;
+      ctx.lineWidth = isTier4Plus ? 3 : 2.5;
+      ctx.beginPath();
+      ctx.roundRect(-48, -14, 96, 30, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isTier4Plus ? '#b45309' : '#6d28d9';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      if (isTier4Plus) {
+        ctx.fillText(`#${b.num} ★+${getBoothBonusPct(level)}%`, 0, 4);
+      } else {
+        ctx.fillText(`#${b.num}`, 0, 4);
+      }
+
+      drawDeliveredCups(b, TIER3_CUPS);
+
+      ctx.fillStyle = sofaFill;
+      ctx.beginPath();
+      ctx.roundRect(-52, 12, 104, 22, 8);
+      ctx.fill();
+      if (isTier4Plus) {
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+
+      if (hasGuests) {
+        for (let sIdx = 2; sIdx < Math.min(4, seatedTotal); sIdx++) {
+          const member = b.members[sIdx];
+          const seat = TIER3_SEATS[sIdx];
+          if (member && seat) {
+            drawChibiCharacter(ctx, seat.x, seat.y, member, { scale: 0.68, spriteKey: member.spriteKey });
+          }
+        }
+      }
+    }
+
+    // Status Comic Speech Bubble Above Table / Booth
+    if (b.status === 'walkingToBooth') {
+      const label = b.hasVip ? '⭐ VIP Seating' : b.partySize > 1 ? `👥${b.partySize} Seating` : 'Seating';
+      const bw = b.hasVip || b.partySize > 1 ? 74 : 54;
+      ctx.fillStyle = b.hasVip ? '#fef3c7' : '#f3e8ff';
+      ctx.beginPath();
+      ctx.roundRect(-bw / 2, -58, bw, 20, 9);
+      ctx.fill();
+      ctx.fillStyle = b.hasVip ? '#92400e' : '#6d28d9';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, 0, -44);
+    } else if (b.status === 'waitingDrink') {
+      const icons = b.remainingDrinks
+        .map((id) => (DATA.drinks.find((x) => x.id === id) || DATA.drinks[0]).icon)
+        .join('');
+      const prefix = b.hasVip ? '⭐' : '';
+      const bw = Math.max(48, 24 + (b.remainingDrinks.length + (b.hasVip ? 1 : 0)) * 14);
+      ctx.fillStyle = b.hasVip ? '#fffbeb' : '#ffffff';
+      ctx.strokeStyle = b.hasVip ? '#f59e0b' : '#8b5cf6';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-bw / 2, -62, bw, 24, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(prefix + icons, 0, -45);
     } else if (b.status === 'sipping') {
+      const label = b.hasVip ? '⭐ VIP Yum!' : b.partySize > 1 ? `☕ Yum! ×${b.partySize}` : '☕ Yum!';
+      const bw = b.hasVip || b.partySize > 1 ? 70 : 50;
       ctx.fillStyle = '#ecfdf5';
       ctx.beginPath();
-      ctx.roundRect(-16, -58, 48, 20, 9);
+      ctx.roundRect(-bw / 2, -58, bw, 20, 9);
       ctx.fill();
       ctx.fillStyle = '#059669';
-      ctx.font = 'bold 11px sans-serif';
-      ctx.fillText('☕ Yum!', 8, -44);
+      ctx.font = 'bold 10.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, 0, -44);
     } else if (b.status === 'dirty') {
       ctx.fillStyle = '#ffe4e6';
       ctx.strokeStyle = '#f43f5e';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(-24, -60, 62, 24, 10);
+      ctx.roundRect(-31, -60, 62, 24, 10);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#be123c';
       ctx.font = 'bold 11px sans-serif';
-      ctx.fillText('🍽️✨ Bus', 7, -44);
+      ctx.textAlign = 'center';
+      ctx.fillText('🍽️✨ Bus', 0, -44);
     }
 
     ctx.restore();
+  }
+
+  function renderVenueAndSkyDetails(loc, W, H, skyGrad) {
+    // 1. Sky & Back Wall
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, 165);
+
+    ctx.fillStyle = loc.wallColor;
+    ctx.fillRect(0, 0, W, 165);
+
+    // 2. Arched Sky Windows + Active Sky Event Visuals
+    [330, 505, 680].forEach((wx, wIdx) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(wx, 68, 40, Math.PI, 0);
+      ctx.lineTo(wx + 40, 120);
+      ctx.lineTo(wx - 40, 120);
+      ctx.closePath();
+      ctx.fillStyle = skyGrad;
+      ctx.fill();
+      ctx.clip();
+
+      // Sky Event effects inside the windows
+      if (sim.skyEvent && sim.skyEvent.id === 'shooting_stars') {
+        const t = (Date.now() * 0.0015 + wIdx * 0.35) % 1;
+        const sx = wx + 35 - t * 75;
+        const sy = 34 + t * 65;
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + 16, sy - 12);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (sim.skyEvent && sim.skyEvent.id === 'rainbow_mist') {
+        ['rgba(244,114,182,0.55)', 'rgba(250,204,21,0.55)', 'rgba(56,189,248,0.55)'].forEach((col, rIdx) => {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(wx, 118, 34 - rIdx * 5, Math.PI, 0);
+          ctx.stroke();
+        });
+      } else if (sim.skyEvent && sim.skyEvent.id === 'sunbeam') {
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.36)';
+        ctx.beginPath();
+        ctx.moveTo(wx - 15, 28);
+        ctx.lineTo(wx + 25, 28);
+        ctx.lineTo(wx + 42, 120);
+        ctx.lineTo(wx - 35, 120);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Location-specific window accents
+      if (loc.id === 'conservatory') {
+        // Botanical vines & glowing star lantern
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(wx - 36, 40);
+        ctx.quadraticCurveTo(wx, 58, wx + 36, 42);
+        ctx.stroke();
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(wx, 62, 4, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (loc.id === 'palace') {
+        // Crystal chandelier prism
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.moveTo(wx, 34);
+        ctx.lineTo(wx - 10, 52);
+        ctx.lineTo(wx + 10, 52);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = loc.id === 'sanctuary' || loc.id === 'palace' ? '#fbbf24' : '#ffffff';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(wx, 68, 40, Math.PI, 0);
+      ctx.lineTo(wx + 40, 120);
+      ctx.lineTo(wx - 40, 120);
+      ctx.closePath();
+      ctx.stroke();
+    });
+
+    // Marble pillars for Sunbeam Sanctuary
+    if (loc.id === 'sanctuary') {
+      [252, 418, 592, 748].forEach((px) => {
+        ctx.fillStyle = '#fffbeb';
+        ctx.fillRect(px - 6, 12, 12, 110);
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(px - 6, 12, 12, 110);
+      });
+    }
+
+    // 3. Checkered 2.5D Floor
+    const tileW = 60;
+    const tileH = 44;
+    for (let row = 0; row < 9; row++) {
+      for (let col = 0; col < 15; col++) {
+        ctx.fillStyle = (row + col) % 2 === 0 ? loc.floorA : loc.floorB;
+        ctx.fillRect(col * tileW, 165 + row * tileH, tileW, tileH);
+      }
+    }
   }
 
   function renderCafe() {
@@ -1821,45 +2726,16 @@
     const W = canvas.width;
     const H = canvas.height;
 
-    // 1. Location Backdrop
     if (loadedSprites[loc.spriteKey]) {
       ctx.drawImage(loadedSprites[loc.spriteKey], 0, 0, W, H);
     } else {
       const skyGrad = ctx.createLinearGradient(0, 0, 0, 165);
       skyGrad.addColorStop(0, loc.skyTop);
       skyGrad.addColorStop(1, loc.skyBot);
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, W, 165);
-
-      ctx.fillStyle = loc.wallColor;
-      ctx.fillRect(0, 0, W, 165);
-
-      // Arched Sky Windows along center-right back wall
-      [330, 505, 680].forEach((wx) => {
-        ctx.fillStyle = skyGrad;
-        ctx.beginPath();
-        ctx.arc(wx, 68, 40, Math.PI, 0);
-        ctx.lineTo(wx + 40, 120);
-        ctx.lineTo(wx - 40, 120);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 3.5;
-        ctx.stroke();
-      });
-
-      // Checkered 2.5D Floor
-      const tileW = 60;
-      const tileH = 44;
-      for (let row = 0; row < 9; row++) {
-        for (let col = 0; col < 15; col++) {
-          ctx.fillStyle = (row + col) % 2 === 0 ? loc.floorA : loc.floorB;
-          ctx.fillRect(col * tileW, 165 + row * tileH, tileW, tileH);
-        }
-      }
+      renderVenueAndSkyDetails(loc, W, H, skyGrad);
     }
 
-    // 2. Wooden Café Signboard (Top Center-Right)
+    // Wooden Café Signboard
     ctx.fillStyle = '#78350f';
     ctx.beginPath();
     ctx.roundRect(355, 8, 290, 32, 10);
@@ -1872,10 +2748,10 @@
     ctx.textAlign = 'center';
     ctx.fillText(`☕ ${state.managerLook.cafeName || 'Cloud Nine Café'} ☕`, 500, 29);
 
-    // 3. Menu Board Mounted Behind the Bakery Counter (Left Backwall)
+    // Wall Menu Board Behind Bakery Counter
     drawMenuBoard();
 
-    // 4. Coffee Machines & Unlocks on a Counter Against the Backwall
+    // Backwall Counter & Coffee Machines
     ctx.fillStyle = '#fffbeb';
     ctx.strokeStyle = '#d97706';
     ctx.lineWidth = 3;
@@ -1917,25 +2793,24 @@
       ctx.strokeRect(248, 76, 470, 46);
     }
 
-    // Backwall Counter Coaster Slots & Prepared Drinks
     COUNTER_SLOTS.forEach((slot) => {
       ctx.fillStyle = '#fde68a';
       ctx.beginPath();
-      ctx.ellipse(slot.x, slot.y, 15, 6, 0, 0, Math.PI * 2);
+      ctx.ellipse(slot.x, slot.y, 13, 5.5, 0, 0, Math.PI * 2);
       ctx.fill();
     });
 
     sim.counterDrinks.forEach((cd) => {
       const d = DATA.drinks.find((x) => x.id === cd.drinkId) || DATA.drinks[0];
-      ctx.font = '21px sans-serif';
+      ctx.font = '19px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(d.icon, cd.x, cd.y + 4);
       ctx.fillStyle = '#4c1d95';
-      ctx.font = 'bold 10px sans-serif';
-      ctx.fillText(`#${cd.boothId + 1}`, cd.x, cd.y - 13);
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.fillText(`#${cd.boothId + 1}`, cd.x, cd.y - 12);
     });
 
-    // 5. Right-Side Crystal Bussing Station / Dish Tub
+    // Crystal Bussing Station
     ctx.fillStyle = '#cffafe';
     ctx.strokeStyle = '#06b6d4';
     ctx.lineWidth = 2.5;
@@ -1950,14 +2825,13 @@
     ctx.font = 'bold 10px sans-serif';
     ctx.fillText('Dish Tub', DISHTUB_POS.x, DISHTUB_POS.y + 32);
 
-    // 6. Left-Side Queue Line Leading Up to the Half-Height Bakery Counter
+    // Left-Side Queue Line Leading Up to the Half-Height Bakery Counter
     ctx.fillStyle = '#fbcfe8';
-    ctx.fillRect(36, 224, 64, 286);
+    ctx.fillRect(34, 224, 68, 286);
     ctx.strokeStyle = '#f472b6';
     ctx.lineWidth = 2;
-    ctx.strokeRect(36, 224, 64, 286);
+    ctx.strokeRect(34, 224, 68, 286);
 
-    // Entrance welcome mat & directional chevron arrows leading to the bakery counter
     ctx.fillStyle = '#f43f5e';
     ctx.beginPath();
     ctx.roundRect(42, 494, 52, 14, 5);
@@ -1966,7 +2840,7 @@
     ctx.font = 'bold 9px sans-serif';
     ctx.fillText('ENTER ▲', 68, 504);
 
-    // 7. Manager Aisle-Routed Queue Path & Numbered Golden Target Rings (1, 2, 3...)
+    // Manager Aisle-Routed Queue Path & Numbered Golden Target Rings
     const mgr = sim.managerActor;
     if (mgr.queue.length > 0) {
       ctx.save();
@@ -2002,87 +2876,91 @@
       ctx.restore();
     }
 
-    // 8. 2.5D Y-Depth-Sorted Renderables (Bakery Counter + Booths + NPCs + Staff + Manager)
-    const activeCount = getActiveBoothCount();
+    // 2.5D Y-Depth-Sorted Renderables
     const drawList = [];
 
-    // Half-height bakery counter + baked goods case (depth-sorted so Manager behind it renders properly!)
     drawList.push({
       sortY: 196,
       draw: () => drawBakeryCounterAndPastryCase()
     });
 
-    // 6 Diner Booths
     sim.booths.forEach((b, idx) => {
       drawList.push({
         sortY: b.y + 8,
-        draw: () => drawSingleBooth(b, idx, activeCount)
+        draw: () => drawSingleBooth(b, idx)
       });
     });
 
-    // Left-side Queue NPCs lining up to the bakery counter
-    sim.queueGuests.forEach((g, idx) => {
-      drawList.push({
-        sortY: g.y,
-        draw: () => {
-          drawChibiCharacter(
-            ctx,
-            g.x,
-            g.y,
-            {
-              skin: '#ffe7d6',
-              hairColor: idx % 2 === 0 ? '#93c5fd' : '#f9a8d4',
-              hairStyle: 'Fluffy Bob',
-              outfitColor: idx % 2 === 0 ? '#a78bfa' : '#34d399',
-              halo: 'Classic Gold',
-              wings: 'Mini Fluff'
-            },
-            { scale: 0.78, spriteKey: g.type }
-          );
+    sim.queueParties.forEach((p, idx) => {
+      p.members.forEach((member, mIdx) => {
+        const off = QUEUE_PARTY_OFFSETS[mIdx] || { dx: 0, dy: 0 };
+        const mx = p.x + off.dx;
+        const my = p.y + off.dy;
+        drawList.push({
+          sortY: my,
+          draw: () => {
+            drawChibiCharacter(ctx, mx, my, member, {
+              scale: p.size > 1 ? 0.7 : 0.78,
+              spriteKey: member.spriteKey
+            });
+          }
+        });
+      });
 
-          // Front NPC at the bakery counter shows their chosen menu order bubble
-          if (idx === 0 && Math.abs(g.y - QUEUE_FRONT_Y) < 16) {
-            const d = DATA.drinks.find((x) => x.id === g.drinkId) || DATA.drinks[0];
-            ctx.fillStyle = '#fef08a';
-            ctx.strokeStyle = '#d97706';
+      drawList.push({
+        sortY: p.y + 26,
+        draw: () => {
+          if (idx === 0 && Math.abs(p.y - QUEUE_FRONT_Y) < 16) {
+            const icons = p.members
+              .map((m) => (DATA.drinks.find((x) => x.id === m.drinkId) || DATA.drinks[0]).icon)
+              .join('');
+            const label = p.isVip
+              ? `⭐VIP ${icons}`
+              : p.size > 1
+              ? `❗👥${p.size} ${icons}`
+              : `❗${icons}`;
+            const bw = Math.max(54, 30 + p.size * 16);
+            ctx.fillStyle = p.isVip ? '#fde68a' : '#fef08a';
+            ctx.strokeStyle = p.isVip ? '#b45309' : '#d97706';
             ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.roundRect(g.x - 26, g.y - 72, 54, 22, 9);
+            ctx.roundRect(p.x - bw / 2, p.y - 72, bw, 22, 9);
             ctx.fill();
             ctx.stroke();
             ctx.fillStyle = '#92400e';
-            ctx.font = 'bold 11px sans-serif';
+            ctx.font = 'bold 10.5px sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText(`❗${d.icon}`, g.x + 1, g.y - 57);
+            ctx.fillText(label, p.x, p.y - 57);
+          } else if (p.isVip || p.size > 1) {
+            ctx.fillStyle = p.isVip ? '#fef3c7' : 'rgba(255, 255, 255, 0.92)';
+            ctx.strokeStyle = p.isVip ? '#f59e0b' : '#c4b5fd';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect(p.x - 24, p.y - 64, 48, 16, 8);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = p.isVip ? '#b45309' : '#6d28d9';
+            ctx.font = 'bold 9.5px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(p.isVip ? '⭐ VIP' : `👥 ×${p.size}`, p.x, p.y - 52);
           }
         }
       });
     });
 
-    // NPCs walking from the bakery counter around the tables to their assigned booth
     sim.walkingGuests.forEach((wg) => {
+      if (wg.delay > 0) return;
       drawList.push({
         sortY: wg.y,
         draw: () => {
-          drawChibiCharacter(
-            ctx,
-            wg.x,
-            wg.y,
-            {
-              skin: '#ffe7d6',
-              hairColor: '#fef08a',
-              hairStyle: 'Cloud Bun',
-              outfitColor: '#60a5fa',
-              halo: 'Classic Gold',
-              wings: 'Mini Fluff'
-            },
-            { scale: 0.78, spriteKey: wg.type }
-          );
+          drawChibiCharacter(ctx, wg.x, wg.y, wg.member, {
+            scale: 0.74,
+            spriteKey: wg.member.spriteKey
+          });
         }
       });
     });
 
-    // Autonomous Staff Angels
     DATA.staff.forEach((s) => {
       const actor = sim.staffActors[s.id];
       if (!actor) return;
@@ -2109,7 +2987,6 @@
       });
     });
 
-    // Custom Manager Avatar
     const hopOffset = mgr.hopTimer > 0 ? Math.sin((mgr.hopTimer / 0.45) * Math.PI) * 14 : 0;
     drawList.push({
       sortY: mgr.y,
@@ -2142,7 +3019,7 @@
     drawList.sort((a, b) => a.sortY - b.sortY);
     drawList.forEach((item) => item.draw());
 
-    // 9. Drifting Golden Feather Wisps
+    // Drifting Golden Feather Wisps
     sim.wisps.forEach((w) => {
       ctx.save();
       ctx.translate(w.x, w.y + Math.sin(Date.now() * 0.006) * 5);
@@ -2156,7 +3033,7 @@
       ctx.restore();
     });
 
-    // 10. Floating Feedback Popups
+    // Floating Feedback Popups
     sim.popups.forEach((p) => {
       ctx.save();
       ctx.globalAlpha = Math.min(1, p.life);
@@ -2171,70 +3048,424 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 8. MANAGEMENT TABS UI
+  // 8. COMPACT SHIFT QUEST STRIP, UPGRADE MULTIPLIER & 5-TAB MANAGEMENT UI
   // ---------------------------------------------------------------------------
   let activeTab = 'machines';
+  let furnitureFilter = 'all';
+  let questsExpanded = false;
+  let buyMultiplier = 1; // 1 | 2 | 5 | 10 | 25 | 'max'
+  const MULT_OPTIONS = [1, 2, 5, 10, 25, 'max'];
+
+  function getBulkUpgradePlan(baseCost, costScale, currentLvl, multMode, currency, maxLevel) {
+    const maxRem = typeof maxLevel === 'number' ? Math.max(0, maxLevel - currentLvl) : Infinity;
+    if (maxRem === 0) {
+      return { count: 0, cost: 0, maxed: true, canBuy: false };
+    }
+
+    if (multMode === 'max') {
+      let total = 0;
+      let count = 0;
+      const cap = Math.min(maxRem, 250);
+      while (count < cap) {
+        const stepCost = Math.floor(baseCost * Math.pow(costScale, currentLvl + count));
+        if (total + stepCost <= currency) {
+          total += stepCost;
+          count++;
+        } else {
+          if (count === 0) total = stepCost;
+          break;
+        }
+      }
+      return {
+        count: count > 0 ? count : 1,
+        cost: total,
+        maxed: false,
+        canBuy: count >= 1
+      };
+    }
+
+    const targetCount = Math.min(multMode, maxRem);
+    let total = 0;
+    for (let i = 0; i < targetCount; i++) {
+      total += Math.floor(baseCost * Math.pow(costScale, currentLvl + i));
+    }
+    return {
+      count: targetCount,
+      cost: total,
+      maxed: false,
+      canBuy: targetCount > 0 && currency >= total
+    };
+  }
+
+  function getTabMinNextCost() {
+    if (activeTab === 'machines') {
+      let minC = Infinity;
+      DATA.machines.forEach((m, idx) => {
+        const prevOk = idx === 0 || (state.machines[DATA.machines[idx - 1].id] || 0) > 0;
+        if (prevOk) minC = Math.min(minC, getMachineCost(m));
+      });
+      return { currency: state.starlight, minCost: isFinite(minC) ? minC : 15 };
+    }
+    if (activeTab === 'furniture') {
+      let minC = Infinity;
+      DATA.boothUpgrades.forEach((b) => {
+        if (isBoothSpotAvailable(b.boothIdx)) minC = Math.min(minC, getBoothUpgradeCost(b));
+      });
+      DATA.furniture.forEach((f) => {
+        if ((state.furniture[f.id] || 0) < f.maxLevel) minC = Math.min(minC, getFurnitureCost(f));
+      });
+      return { currency: state.serenity, minCost: isFinite(minC) ? minC : 45 };
+    }
+    if (activeTab === 'staff') {
+      let minC = Infinity;
+      DATA.staff.forEach((s) => (minC = Math.min(minC, getStaffCost(s))));
+      return { currency: state.starlight, minCost: isFinite(minC) ? minC : 50 };
+    }
+    if (activeTab === 'locations') {
+      let minC = Infinity;
+      DATA.shardBlessings.forEach((bl) => {
+        if ((state.blessings[bl.id] || 0) < bl.maxLevel) minC = Math.min(minC, getBlessingCost(bl));
+      });
+      return { currency: state.shards || 0, minCost: isFinite(minC) ? minC : 2 };
+    }
+    // Menu tab
+    let minC = Infinity;
+    DATA.drinks.forEach((d, idx) => {
+      const prevOk = idx === 0 || (state.drinks[DATA.drinks[idx - 1].id] || 0) > 0;
+      if (isDrinkAvailableInMenu(d) && prevOk) minC = Math.min(minC, getDrinkUpgradeCost(d));
+    });
+    return { currency: state.starlight, minCost: isFinite(minC) ? minC : 45 };
+  }
+
+  function renderBuyMultBar() {
+    const bar = document.getElementById('buyMultBar');
+    if (!bar) return;
+
+    const { currency, minCost } = getTabMinNextCost();
+    const curLabel = buyMultiplier === 'max' ? 'Max' : `${buyMultiplier}x`;
+
+    const pillsHtml = MULT_OPTIONS.map((opt) => {
+      const label = opt === 'max' ? 'Max' : `${opt}x`;
+      const isActive = buyMultiplier === opt;
+      const numericReq = opt === 'max' ? 1 : opt;
+      const likelyAffordable = currency >= minCost * numericReq;
+      return `<button class="mult-pill ${isActive ? 'active' : ''} ${!likelyAffordable ? 'unaffordable' : ''}" data-mult="${opt}">${label}</button>`;
+    }).join('');
+
+    bar.innerHTML = `
+      <button class="btn-mult-cycle" id="btnCycleMult" title="Click to cycle upgrade multiplier (1x, 2x, 5x, 10x, 25x, Max)">
+        ⚡ Upgrade: <strong>${curLabel}</strong>
+      </button>
+      <div class="mult-pills">${pillsHtml}</div>
+    `;
+  }
+
+  document.getElementById('buyMultBar').addEventListener('click', (evt) => {
+    const pill = evt.target.closest('[data-mult]');
+    if (pill) {
+      const raw = pill.dataset.mult;
+      buyMultiplier = raw === 'max' ? 'max' : parseInt(raw, 10);
+      renderBuyMultBar();
+      renderActiveTab();
+      return;
+    }
+    if (evt.target.closest('#btnCycleMult')) {
+      const idx = MULT_OPTIONS.indexOf(buyMultiplier);
+      buyMultiplier = MULT_OPTIONS[(idx + 1) % MULT_OPTIONS.length];
+      renderBuyMultBar();
+      renderActiveTab();
+    }
+  });
+
+  function renderQuestStrip() {
+    const strip = document.getElementById('questStrip');
+    if (!strip || !state.quests) return;
+
+    const claimableIdx = state.quests.findIndex((q) => q.progress >= q.target);
+    const featuredIdx = claimableIdx !== -1 ? claimableIdx : 0;
+    const fq = state.quests[featuredIdx];
+    const ready = fq.progress >= fq.target;
+    const rewardLabel =
+      fq.rewardType === 'shard'
+        ? '+1 💎'
+        : fq.rewardType === 'serenity'
+        ? `+${fmt(fq.reward)} 💖`
+        : `+${fmt(fq.reward)} ✨`;
+
+    let html = `
+      <div class="quest-row-main">
+        <span class="quest-text">📋 ${fq.label} (${fq.progress}/${fq.target}) • <strong>${rewardLabel}</strong></span>
+        <div class="quest-actions">
+          ${
+            ready
+              ? `<button class="btn-quest-claim" data-qaction="claim" data-qidx="${featuredIdx}">Claim ${rewardLabel}!</button>`
+              : ''
+          }
+          <button class="btn-quest-toggle" data-qaction="toggle">${questsExpanded ? 'Hide ▲' : 'All (3) ▾'}</button>
+        </div>
+      </div>`;
+
+    if (questsExpanded) {
+      html +=
+        `<div class="quest-drawer">` +
+        state.quests
+          .map((q, idx) => {
+            const qReady = q.progress >= q.target;
+            const rLab =
+              q.rewardType === 'shard'
+                ? '+1 💎'
+                : q.rewardType === 'serenity'
+                ? `+${fmt(q.reward)} 💖`
+                : `+${fmt(q.reward)} ✨`;
+            return `
+              <div class="quest-sub-item">
+                <span>${qReady ? '✅' : '▫️'} ${q.label} <strong>(${q.progress}/${q.target})</strong></span>
+                ${
+                  qReady
+                    ? `<button class="btn-quest-claim" data-qaction="claim" data-qidx="${idx}">Claim ${rLab}</button>`
+                    : `<span>${rLab}</span>`
+                }
+              </div>`;
+          })
+          .join('') +
+        `</div>`;
+    }
+
+    strip.innerHTML = html;
+  }
+
+  document.getElementById('questStrip').addEventListener('click', (evt) => {
+    const btn = evt.target.closest('[data-qaction]');
+    if (!btn) return;
+    const act = btn.dataset.qaction;
+    if (act === 'toggle') {
+      questsExpanded = !questsExpanded;
+      renderQuestStrip();
+      return;
+    }
+    if (act === 'claim') {
+      const idx = parseInt(btn.dataset.qidx, 10);
+      const q = state.quests[idx];
+      if (q && q.progress >= q.target) {
+        if (q.rewardType === 'shard') {
+          state.shards = (state.shards || 0) + q.reward;
+          state.totalShardsEarned = (state.totalShardsEarned || 0) + q.reward;
+        } else if (q.rewardType === 'serenity') {
+          state.serenity += q.reward;
+        } else {
+          state.starlight += q.reward;
+        }
+        const prevStar = getCafeStarRating();
+        state.questsCompleted = (state.questsCompleted || 0) + 1;
+        state.questSeed = (state.questSeed || 3) + 1;
+        state.quests[idx] = generateQuest(state.questSeed, state.questsCompleted);
+        const newStar = getCafeStarRating();
+        if (newStar > prevStar) {
+          addPopup(420, 210, `⭐⭐ CAFÉ REACHED ${newStar}★ RATING! ⭐⭐`, '#f59e0b');
+        }
+        saveGame('⭐ Quest Claimed!');
+        updateHud();
+        renderQuestStrip();
+      }
+    }
+  });
+
+  function isBoothSpotAvailable(boothIdx) {
+    if (boothIdx <= 1) return true;
+    return getBoothLevel(boothIdx - 1) > 0;
+  }
 
   function renderActiveTab() {
+    renderBuyMultBar();
     const container = document.getElementById('tabContent');
     if (!container) return;
+    const prevScroll = container.scrollTop;
 
     if (activeTab === 'machines') {
       container.innerHTML =
-        `<div class="section-intro"><span>⚙️ Upgrade coffee machines on the backwall counter to boost <strong>✨ Starlight/s</strong>.</span></div>` +
+        `<div class="section-intro"><span>⚙️ Upgrade backwall coffee machines to boost <strong>✨ Starlight/s</strong>.</span></div>` +
         DATA.machines
-          .map((m) => {
+          .map((m, mIdx) => {
             const lvl = state.machines[m.id] || 0;
-            const cost = getMachineCost(m);
-            const canBuy = state.starlight >= cost;
+            const prevUnlocked = mIdx === 0 || (state.machines[DATA.machines[mIdx - 1].id] || 0) > 0;
+            const plan = getBulkUpgradePlan(m.baseCost, m.costScale, lvl, buyMultiplier, state.starlight, null);
+            const canBuy = prevUnlocked && plan.canBuy;
+            const stateClass = !prevUnlocked
+              ? 'unavailable locked'
+              : !canBuy
+              ? 'unavailable'
+              : 'available';
+            const multTag = plan.count > 1 ? ` ${plan.count}x` : '';
+            const btnLabel = !prevUnlocked
+              ? `🔒 Req. ${DATA.machines[mIdx - 1].name.split(' ')[0]}`
+              : lvl === 0
+              ? `Unlock${multTag} • ${fmt(plan.cost)} ✨`
+              : `Upgrade${multTag} • ${fmt(plan.cost)} ✨`;
             return `
-              <div class="item-card">
+              <div class="item-card ${stateClass}">
                 <div class="item-info">
                   <div class="item-icon">${m.icon}</div>
                   <div>
-                    <div class="item-title">${m.name} <span class="lvl-tag">Lv.${lvl}</span></div>
+                    <div class="item-title">${m.name} <span class="lvl-tag">${lvl > 0 ? 'Lv.' + lvl : 'Locked'}</span></div>
                     <div class="item-desc">${m.desc}</div>
-                    <div class="item-stat">+${fmt(m.baseStarlight)} base ✨/s</div>
+                    <div class="item-stat">+${fmt(
+                      m.baseStarlight * (lvl + plan.count) * Math.pow(1.12, lvl + plan.count - 1) -
+                      (lvl > 0 ? m.baseStarlight * lvl * Math.pow(1.12, lvl - 1) : 0)
+                    )} base ✨/s (${plan.count}x)</div>
                   </div>
                 </div>
                 <div class="item-actions">
                   <button class="btn-buy" data-action="buy-machine" data-id="${m.id}" ${canBuy ? '' : 'disabled'}>
-                    Upgrade • ${fmt(cost)} ✨
+                    ${btnLabel}
                   </button>
                 </div>
               </div>`;
           })
           .join('');
+      container.scrollTop = prevScroll;
       return;
     }
 
     if (activeTab === 'furniture') {
-      container.innerHTML =
-        `<div class="section-intro"><span>🛋️ Furnish your bakery &amp; dining room to unlock booths and grow <strong>💖 Serenity/s</strong>.</span></div>` +
-        DATA.furniture
-          .map((f) => {
-            const lvl = state.furniture[f.id] || 0;
-            const maxed = lvl >= f.maxLevel;
-            const cost = getFurnitureCost(f);
-            const canBuy = !maxed && state.serenity >= cost;
-            return `
-              <div class="item-card">
-                <div class="item-info">
-                  <div class="item-icon">${f.icon}</div>
-                  <div>
-                    <div class="item-title">${f.name} <span class="lvl-tag">Lv.${lvl}/${f.maxLevel}</span></div>
-                    <div class="item-desc">${f.desc}</div>
-                    <div class="item-stat">+${fmt(f.serenityPerSec)} base 💖/s</div>
-                  </div>
+      let totalSeats = 0;
+      let activeSpots = 0;
+      DATA.boothUpgrades.forEach((_, idx) => {
+        const lvl = getBoothLevel(idx);
+        if (lvl > 0) {
+          activeSpots++;
+          totalSeats += getBoothCapacity(lvl);
+        }
+      });
+
+      const filterBar = `
+        <div class="subfilter-bar">
+          <span class="subfilter-stats">🪑 ${totalSeats}/24 Seats • ${activeSpots}/6 Spots</span>
+          <div class="subfilter-pills">
+            <button class="filter-pill ${furnitureFilter === 'all' ? 'active' : ''}" data-action="set-furn-filter" data-id="all">All</button>
+            <button class="filter-pill ${furnitureFilter === 'seating' ? 'active' : ''}" data-action="set-furn-filter" data-id="seating">Seating (6)</button>
+            <button class="filter-pill ${furnitureFilter === 'decor' ? 'active' : ''}" data-action="set-furn-filter" data-id="decor">Décor (${DATA.furniture.length})</button>
+          </div>
+        </div>`;
+
+      const boothTiles = DATA.boothUpgrades
+        .map((b) => {
+          const lvl = state.boothLevels[b.id] || 0;
+          const spotAvailable = isBoothSpotAvailable(b.boothIdx);
+          const plan = getBulkUpgradePlan(b.baseCost, b.costScale, lvl, buyMultiplier, state.serenity, null);
+          const canBuy = spotAvailable && plan.canBuy;
+          const icon = lvl <= 0 ? '⬜' : lvl === 1 ? '🪑' : lvl === 2 ? '🍀' : lvl === 3 ? '🛋️' : '👑';
+          const serYield = lvl > 0 ? b.baseSerenity * lvl * getBoothOutputMultiplier(lvl) : b.baseSerenity;
+          const targetLvl = lvl + plan.count;
+
+          let tierBadge = 'Locked';
+          let shortDesc = 'Empty Floor Spot';
+          let btnText = `Unlock • ${fmt(plan.cost)} 💖`;
+
+          if (!spotAvailable) {
+            tierBadge = 'Locked';
+            shortDesc = `Requires Spot #${b.num - 1}`;
+            btnText = `🔒 Req. Spot #${b.num - 1}`;
+          } else if (lvl === 0) {
+            tierBadge = 'New';
+            shortDesc = '2-Seat Round Table';
+            btnText = plan.count > 1 ? `Build ${plan.count}x (T${targetLvl}) • ${fmt(plan.cost)} 💖` : `Build T1 • ${fmt(plan.cost)} 💖`;
+          } else if (lvl === 1) {
+            tierBadge = 'T1 • 2🪑';
+            shortDesc = 'Round Bistro Table';
+            btnText = plan.count > 1 ? `Upgrade ${plan.count}x (T${targetLvl}) • ${fmt(plan.cost)} 💖` : `T2 (3🪑) • ${fmt(plan.cost)} 💖`;
+          } else if (lvl === 2) {
+            tierBadge = 'T2 • 3🪑';
+            shortDesc = 'Clover 3-Seat Table';
+            btnText = plan.count > 1 ? `Upgrade ${plan.count}x (T${targetLvl}) • ${fmt(plan.cost)} 💖` : `T3 (4🪑) • ${fmt(plan.cost)} 💖`;
+          } else if (lvl === 3) {
+            tierBadge = 'T3 • 4🪑';
+            shortDesc = 'Velvet 4-Seat Booth';
+            btnText = plan.count > 1 ? `Upgrade ${plan.count}x (T${targetLvl}) • ${fmt(plan.cost)} 💖` : `T4 (+25%) • ${fmt(plan.cost)} 💖`;
+          } else {
+            const curPct = getBoothBonusPct(lvl);
+            const nxtPct = getBoothBonusPct(targetLvl);
+            tierBadge = `T${lvl} • +${curPct}%`;
+            shortDesc = `Gilded 4-Seat Booth`;
+            btnText = `T${targetLvl} (+${nxtPct}%) • ${fmt(plan.cost)} 💖`;
+          }
+
+          const dotsHtml = [1, 2, 3, 4]
+            .map((step) => {
+              const filled = lvl >= step;
+              const gold = step === 4 && lvl >= 4;
+              return `<span class="tier-dot ${filled ? 'filled' : ''} ${gold ? 'gold' : ''}"></span>`;
+            })
+            .join('');
+
+          const tileStateClass = !spotAvailable
+            ? 'unavailable locked'
+            : !canBuy
+            ? 'unavailable'
+            : 'available';
+
+          return `
+            <div class="seat-tile ${tileStateClass} ${lvl >= 4 ? 'tier4-plus' : ''}">
+              <div class="seat-tile-top">
+                <span class="seat-num">Spot #${b.num}</span>
+                <span class="lvl-tag">${tierBadge}</span>
+              </div>
+              <div class="seat-mid">
+                <div class="seat-icon">${icon}</div>
+                <div class="seat-meta">
+                  <div class="seat-tier-name">${shortDesc}</div>
+                  <div class="seat-yield">+${fmt(serYield)} 💖/s</div>
+                  <div class="tier-dots" title="Tier 1 → Tier 2 → Tier 3 → Tier 4+">${dotsHtml}</div>
                 </div>
-                <div class="item-actions">
-                  <button class="btn-buy serenity-cost" data-action="buy-furniture" data-id="${f.id}" ${canBuy ? '' : 'disabled'}>
-                    ${maxed ? 'Maxed' : `Buy • ${fmt(cost)} 💖`}
-                  </button>
+              </div>
+              <button class="btn-buy serenity-cost" data-action="upgrade-booth" data-id="${b.id}" ${canBuy ? '' : 'disabled'}>
+                ${btnText}
+              </button>
+            </div>`;
+        })
+        .join('');
+
+      const decorCards = DATA.furniture
+        .map((f) => {
+          const lvl = state.furniture[f.id] || 0;
+          const plan = getBulkUpgradePlan(f.baseCost, f.costScale, lvl, buyMultiplier, state.serenity, f.maxLevel);
+          const stateClass = plan.maxed ? 'unavailable' : !plan.canBuy ? 'unavailable' : 'available';
+          const multTag = plan.count > 1 ? ` ${plan.count}x` : '';
+          const extraInfo =
+            f.id === 'podium'
+              ? ` • Bake: ${getOvenBakeDuration().toFixed(2)}s${plan.maxed ? ' (MAX)' : ''}`
+              : '';
+          return `
+            <div class="item-card ${stateClass}">
+              <div class="item-info">
+                <div class="item-icon">${f.icon}</div>
+                <div>
+                  <div class="item-title">${f.name} <span class="lvl-tag">Lv.${lvl}/${f.maxLevel}</span></div>
+                  <div class="item-desc">${f.desc}</div>
+                  <div class="item-stat">+${fmt(f.serenityPerSec)} base 💖/s${extraInfo}</div>
                 </div>
-              </div>`;
-          })
-          .join('');
+              </div>
+              <div class="item-actions">
+                <button class="btn-buy serenity-cost" data-action="buy-furniture" data-id="${f.id}" ${plan.canBuy ? '' : 'disabled'}>
+                  ${plan.maxed ? 'Maxed' : `Buy${multTag} • ${fmt(plan.cost)} 💖`}
+                </button>
+              </div>
+            </div>`;
+        })
+        .join('');
+
+      let html = filterBar;
+      if (furnitureFilter === 'all' || furnitureFilter === 'seating') {
+        html +=
+          `<div class="subsection-label"><span>Seating Floor Plan</span><span>T1 (2🪑) → T2 (3🪑) → T3 (4🪑) → T4+ (+%)</span></div>` +
+          `<div class="seating-grid">${boothTiles}</div>`;
+      }
+      if (furnitureFilter === 'all' || furnitureFilter === 'decor') {
+        html +=
+          `<div class="subsection-label"><span>Café Décor &amp; Stations</span><span>Passive 💖 &amp; Oven Speed</span></div>` +
+          decorCards;
+      }
+      container.innerHTML = html;
+      container.scrollTop = prevScroll;
       return;
     }
 
@@ -2243,22 +3474,29 @@
         .map((s) => {
           const lvl = state.staff[s.id] || 0;
           const look = state.staffLook[s.id] || {};
-          const cost = getStaffCost(s);
-          const canBuy = state.starlight >= cost;
+          const plan = getBulkUpgradePlan(s.baseCost, s.costScale, lvl, buyMultiplier, state.starlight, null);
           const roleObj = DATA.creatorOptions.roles.find((r) => r.id === (look.role || 'all'));
+          const stateClass = !plan.canBuy ? (lvl === 0 ? 'unavailable locked' : 'unavailable') : 'available';
+          const multTag = plan.count > 1 ? ` ${plan.count}x` : '';
+          const milestonesHtml = (s.milestones || [])
+            .map(
+              (ms) =>
+                `<span class="ms-badge ${lvl >= ms.lvl ? 'unlocked' : ''}">${ms.label}</span>`
+            )
+            .join('');
           return `
-            <div class="item-card">
+            <div class="item-card ${stateClass}">
               <div class="item-info">
                 <div class="item-icon">👼</div>
                 <div>
                   <div class="item-title">${look.name || s.defaultName} <span class="lvl-tag">${lvl > 0 ? 'Lv.' + lvl : 'Unhired'}</span></div>
                   <div class="item-desc">${s.title} • Role: <strong>${roleObj ? roleObj.name : 'All-Rounder'}</strong></div>
-                  <div class="item-stat">+${s.offlinePct}% Offline Idle Rate when hired</div>
+                  <div class="milestone-row">${milestonesHtml}</div>
                 </div>
               </div>
               <div class="item-actions">
-                <button class="btn-buy" data-action="buy-staff" data-id="${s.id}" ${canBuy ? '' : 'disabled'}>
-                  ${lvl === 0 ? 'Hire' : 'Train'} • ${fmt(cost)} ✨
+                <button class="btn-buy" data-action="buy-staff" data-id="${s.id}" ${plan.canBuy ? '' : 'disabled'}>
+                  ${lvl === 0 ? 'Hire' : 'Train'}${multTag} • ${fmt(plan.cost)} ✨
                 </button>
                 <button class="btn-sub" data-action="customize-staff" data-id="${s.id}">🎨 Wardrobe</button>
               </div>
@@ -2269,11 +3507,11 @@
       const gearCards = DATA.gear
         .map((g) => {
           const lvl = state.gear[g.id] || 0;
-          const maxed = lvl >= g.maxLevel;
-          const cost = getGearCost(g);
-          const canBuy = !maxed && state.serenity >= cost;
+          const plan = getBulkUpgradePlan(g.baseCost, g.costScale, lvl, buyMultiplier, state.serenity, g.maxLevel);
+          const stateClass = !plan.canBuy ? (lvl === 0 ? 'unavailable locked' : 'unavailable') : 'available';
+          const multTag = plan.count > 1 ? ` ${plan.count}x` : '';
           return `
-            <div class="item-card">
+            <div class="item-card ${stateClass}">
               <div class="item-info">
                 <div class="item-icon">${g.icon}</div>
                 <div>
@@ -2282,8 +3520,8 @@
                 </div>
               </div>
               <div class="item-actions">
-                <button class="btn-buy serenity-cost" data-action="buy-gear" data-id="${g.id}" ${canBuy ? '' : 'disabled'}>
-                  ${maxed ? 'Maxed' : `Craft • ${fmt(cost)} 💖`}
+                <button class="btn-buy serenity-cost" data-action="buy-gear" data-id="${g.id}" ${plan.canBuy ? '' : 'disabled'}>
+                  ${plan.maxed ? 'Maxed' : `Craft${multTag} • ${fmt(plan.cost)} 💖`}
                 </button>
               </div>
             </div>`;
@@ -2292,56 +3530,124 @@
 
       container.innerHTML =
         `<div class="section-intro">
-          <span>👑 Manager handles manual clicks; hired Angels run idle automation.</span>
+          <span>👑 Train Angels to Lv.5, 10 &amp; 15 to unlock floor skills!</span>
           <button class="btn-sub" data-action="customize-manager">👑 Edit Manager</button>
         </div>` +
         staffCards +
+        `<div class="subsection-label"><span>Celestial Staff Gear</span><span>Speed &amp; Offline Boosts</span></div>` +
         gearCards;
+      container.scrollTop = prevScroll;
       return;
     }
 
     if (activeTab === 'locations') {
       const featherGain = Math.floor(Math.sqrt((state.starlight + state.serenity) / 25000));
+      const locCards = DATA.locations
+        .map((loc, lIdx) => {
+          const unlocked = state.unlockedLocations.includes(loc.id);
+          const isCurrent = state.locationId === loc.id;
+          const prevLocUnlocked = lIdx === 0 || state.unlockedLocations.includes(DATA.locations[lIdx - 1].id);
+          const canUnlock = !unlocked && prevLocUnlocked && state.serenity >= loc.cost;
+          const stateClass = isCurrent
+            ? 'active-loc'
+            : unlocked
+            ? 'available'
+            : !prevLocUnlocked
+            ? 'unavailable locked'
+            : !canUnlock
+            ? 'unavailable'
+            : 'available';
+          return `
+            <div class="item-card ${stateClass}">
+              <div class="item-info">
+                <div class="item-icon">${loc.icon}</div>
+                <div>
+                  <div class="item-title">${loc.name} <span class="lvl-tag">${isCurrent ? 'Active' : unlocked ? 'Unlocked' : 'Locked'}</span></div>
+                  <div class="item-desc">${loc.desc}</div>
+                  <div class="item-stat">${loc.starlightMult}x ✨ Starlight • ${loc.serenityMult}x 💖 Serenity</div>
+                </div>
+              </div>
+              <div class="item-actions">
+                ${
+                  isCurrent
+                    ? `<button class="btn-buy" disabled>Current Venue</button>`
+                    : unlocked
+                    ? `<button class="btn-buy" data-action="switch-loc" data-id="${loc.id}">Move Here</button>`
+                    : !prevLocUnlocked
+                    ? `<button class="btn-buy" disabled>🔒 Locked</button>`
+                    : `<button class="btn-buy serenity-cost" data-action="unlock-loc" data-id="${loc.id}" ${canUnlock ? '' : 'disabled'}>Unlock • ${fmt(loc.cost)} 💖</button>`
+                }
+              </div>
+            </div>`;
+        })
+        .join('');
+
+      const blessingCards = DATA.shardBlessings
+        .map((bl) => {
+          const lvl = state.blessings[bl.id] || 0;
+          const plan = getBulkUpgradePlan(bl.baseCost, bl.costScale, lvl, buyMultiplier, state.shards || 0, bl.maxLevel);
+          const stateClass = !plan.canBuy ? (lvl === 0 ? 'unavailable locked' : 'unavailable') : 'available';
+          const multTag = plan.count > 1 ? ` ${plan.count}x` : '';
+          return `
+            <div class="item-card ${stateClass}">
+              <div class="item-info">
+                <div class="item-icon">${bl.icon}</div>
+                <div>
+                  <div class="item-title">${bl.name} <span class="lvl-tag">Lv.${lvl}/${bl.maxLevel}</span></div>
+                  <div class="item-desc">${bl.desc}</div>
+                </div>
+              </div>
+              <div class="item-actions">
+                <button class="btn-buy" data-action="buy-blessing" data-id="${bl.id}" ${plan.canBuy ? '' : 'disabled'}>
+                  ${plan.maxed ? 'Maxed' : `Bless${multTag} • ${plan.cost} 💎`}
+                </button>
+              </div>
+            </div>`;
+        })
+        .join('');
+
       container.innerHTML =
-        `<div class="section-intro"><span>🏰 Unlock higher-tier celestial venues to multiply all café earnings.</span></div>` +
-        DATA.locations
-          .map((loc) => {
-            const unlocked = state.unlockedLocations.includes(loc.id);
-            const isCurrent = state.locationId === loc.id;
-            const canUnlock = !unlocked && state.serenity >= loc.cost;
-            return `
-              <div class="item-card ${isCurrent ? 'active-loc' : ''}">
-                <div class="item-info">
-                  <div class="item-icon">${loc.icon}</div>
-                  <div>
-                    <div class="item-title">${loc.name} ${isCurrent ? '<span class="lvl-tag">Active</span>' : ''}</div>
-                    <div class="item-desc">${loc.desc}</div>
-                    <div class="item-stat">${loc.starlightMult}x ✨ Starlight • ${loc.serenityMult}x 💖 Serenity</div>
-                  </div>
-                </div>
-                <div class="item-actions">
-                  ${
-                    isCurrent
-                      ? `<button class="btn-buy" disabled>Current Venue</button>`
-                      : unlocked
-                      ? `<button class="btn-buy" data-action="switch-loc" data-id="${loc.id}">Move Here</button>`
-                      : `<button class="btn-buy serenity-cost" data-action="unlock-loc" data-id="${loc.id}" ${canUnlock ? '' : 'disabled'}>Unlock • ${fmt(loc.cost)} 💖</button>`
-                  }
-                </div>
-              </div>`;
-          })
-          .join('') +
-        `<div class="ascend-box">
+        `<div class="section-intro"><span>🏰 Higher venues multiply all output &amp; unlock 2 exclusive recipes each!</span></div>` +
+        locCards +
+        `<div class="subsection-label"><span>💎 Starlight Shard Blessings</span><span>Permanent VIP Upgrades</span></div>` +
+        blessingCards +
+        `<div class="ascend-box ${featherGain >= 1 ? '' : 'unavailable'}">
           <h4>🪶 Celestial Ascension</h4>
-          <p>Ascend to reset café currency, machines &amp; venues in exchange for <strong>+${featherGain} Golden Feathers</strong> (+15% permanent output each). Your Manager &amp; Staff looks stay forever.</p>
+          <p>Ascend to reset currency, machines &amp; venues for <strong>+${featherGain} Golden Feathers</strong> (+15% permanent output each). Your Manager, Staff looks &amp; 💎 Shard Blessings stay forever.</p>
           <button class="btn-primary" data-action="ascend" ${featherGain >= 1 ? '' : 'disabled'}>
             ${featherGain >= 1 ? `Ascend for +${featherGain} 🪶` : 'Earn 25K total ✨+💖 to Ascend'}
           </button>
         </div>`;
+      container.scrollTop = prevScroll;
       return;
     }
 
     if (activeTab === 'menu') {
+      const maxPastries = getPastryCaseCapacity();
+      const ovenDur = getOvenBakeDuration();
+      const ovenLv = state.furniture.podium || 0;
+      const bakePct = state.ovenBatches > 0 ? Math.round((state.ovenTimer / ovenDur) * 100) : 0;
+      const ovenHtml = `
+        <div class="oven-card">
+          <div class="item-info">
+            <div class="item-icon">🥐</div>
+            <div>
+              <div class="item-title">Bakery Oven &amp; Case <span class="lvl-tag">${state.pastryStock}/${maxPastries} Stocked</span></div>
+              <div class="item-desc">Bake Time: <strong>${ovenDur.toFixed(2)}s</strong>${ovenLv >= 15 ? ' (MAX)' : ''} • <strong>2× 💖</strong> on paired orders!</div>
+              ${
+                state.ovenBatches > 0
+                  ? `<div class="oven-bar-wrap"><div class="oven-bar-fill" style="width:${bakePct}%"></div></div>`
+                  : `<div class="item-stat">Oven Idle • Free to bake</div>`
+              }
+            </div>
+          </div>
+          <div class="item-actions">
+            <button class="btn-buy" data-action="bake-pastry">
+              ${state.ovenBatches > 0 ? `🔥 Speed Bake (${state.ovenBatches} Q)` : '🥐 Bake +3 (Free)'}
+            </button>
+          </div>
+        </div>`;
+
       const stratHtml = DATA.strategies
         .map(
           (st) => `
@@ -2353,23 +3659,73 @@
         .join('');
 
       const drinkHtml = DATA.drinks
-        .map((d) => {
+        .map((d, dIdx) => {
           const lvl = state.drinks[d.id] || 0;
-          const cost = getDrinkUpgradeCost(d);
-          const canBuy = state.starlight >= cost;
+          const venueUnlocked = isDrinkAvailableInMenu(d);
+          const prevUnlocked = dIdx === 0 || (state.drinks[DATA.drinks[dIdx - 1].id] || 0) > 0;
+
+          // If locked (lvl === 0), first level costs unlockCost, subsequent levels in bulk use upgradeCost
+          let plan;
+          if (lvl === 0) {
+            if (buyMultiplier === 1) {
+              plan = { count: 1, cost: d.unlockCost, maxed: false, canBuy: state.starlight >= d.unlockCost };
+            } else {
+              const extra = getBulkUpgradePlan(
+                d.upgradeCost,
+                1.48,
+                0,
+                buyMultiplier === 'max' ? 'max' : buyMultiplier - 1,
+                Math.max(0, state.starlight - d.unlockCost),
+                null
+              );
+              if (state.starlight >= d.unlockCost && extra.canBuy) {
+                plan = { count: 1 + extra.count, cost: d.unlockCost + extra.cost, maxed: false, canBuy: true };
+              } else if (buyMultiplier === 'max' && state.starlight >= d.unlockCost) {
+                plan = { count: 1, cost: d.unlockCost, maxed: false, canBuy: true };
+              } else {
+                const reqExtra = buyMultiplier === 'max' ? 0 : buyMultiplier - 1;
+                let reqCost = d.unlockCost;
+                for (let i = 0; i < reqExtra; i++) reqCost += Math.floor(d.upgradeCost * Math.pow(1.48, i));
+                plan = { count: 1 + reqExtra, cost: reqCost, maxed: false, canBuy: false };
+              }
+            }
+          } else {
+            plan = getBulkUpgradePlan(d.upgradeCost, 1.48, lvl - 1, buyMultiplier, state.starlight, null);
+          }
+
+          const canBuy = venueUnlocked && prevUnlocked && plan.canBuy;
           const isFeatured = state.featuredDrink === d.id;
+          const stateClass = isFeatured
+            ? 'featured-drink'
+            : !venueUnlocked || !prevUnlocked
+            ? 'unavailable locked'
+            : !canBuy
+            ? 'unavailable'
+            : 'available';
+          const multTag = plan.count > 1 ? ` ${plan.count}x` : '';
+          const btnText = !venueUnlocked
+            ? `🔒 Unlock ${d.venueTag}`
+            : !prevUnlocked
+            ? `🔒 Req. Prev. Recipe`
+            : lvl === 0
+            ? `Unlock${multTag} • ${fmt(plan.cost)} ✨`
+            : `Refine${multTag} • ${fmt(plan.cost)} ✨`;
           return `
-            <div class="item-card ${isFeatured ? 'featured-drink' : ''}">
+            <div class="item-card ${stateClass}">
               <div class="item-info">
                 <div class="item-icon">${d.icon}</div>
                 <div>
-                  <div class="item-title">${d.name} <span class="lvl-tag">${lvl > 0 ? 'Recipe Lv.' + lvl : 'Locked'}</span></div>
+                  <div class="item-title">
+                    ${d.name}
+                    <span class="lvl-tag">${lvl > 0 ? 'Lv.' + lvl : 'Locked'}</span>
+                    ${d.venueTag ? `<span class="venue-tag">${d.venueTag}</span>` : ''}
+                  </div>
                   <div class="item-stat">Menu Board Value: ${fmt(d.baseVal * Math.max(1, lvl))} ✨</div>
                 </div>
               </div>
               <div class="item-actions">
                 <button class="btn-buy" data-action="upgrade-drink" data-id="${d.id}" ${canBuy ? '' : 'disabled'}>
-                  ${lvl === 0 ? 'Unlock' : 'Refine'} • ${fmt(cost)} ✨
+                  ${btnText}
                 </button>
                 ${
                   lvl > 0
@@ -2382,9 +3738,11 @@
         .join('');
 
       container.innerHTML =
-        `<div class="section-intro"><span>📜 Unlocked recipes appear live on the <strong>Menu Board</strong> behind your bakery counter!</span></div>
-         <div class="strategy-grid">${stratHtml}</div>` +
+        ovenHtml +
+        `<div class="strategy-grid">${stratHtml}</div>` +
+        `<div class="subsection-label"><span>Signature &amp; Venue Recipes</span><span>Live on Wall Board</span></div>` +
         drinkHtml;
+      container.scrollTop = prevScroll;
     }
   }
 
@@ -2394,51 +3752,134 @@
     const action = btn.dataset.action;
     const id = btn.dataset.id;
 
+    if (action === 'set-furn-filter') {
+      furnitureFilter = id;
+      renderActiveTab();
+      return;
+    }
+
+    if (action === 'bake-pastry') {
+      queuePastryBatch(false);
+      renderActiveTab();
+      return;
+    }
+
+    let boughtLevels = 0;
+
     if (action === 'buy-machine') {
-      const m = DATA.machines.find((x) => x.id === id);
-      const cost = getMachineCost(m);
-      if (m && state.starlight >= cost) {
-        state.starlight -= cost;
-        state.machines[id] = (state.machines[id] || 0) + 1;
+      const mIdx = DATA.machines.findIndex((x) => x.id === id);
+      const m = DATA.machines[mIdx];
+      const prevUnlocked = mIdx === 0 || (state.machines[DATA.machines[mIdx - 1].id] || 0) > 0;
+      const lvl = m ? state.machines[id] || 0 : 0;
+      const plan = m ? getBulkUpgradePlan(m.baseCost, m.costScale, lvl, buyMultiplier, state.starlight, null) : { canBuy: false };
+      if (m && prevUnlocked && plan.canBuy) {
+        state.starlight -= plan.cost;
+        state.machines[id] = lvl + plan.count;
+        boughtLevels = plan.count;
+      }
+    } else if (action === 'upgrade-booth') {
+      const bCfg = DATA.boothUpgrades.find((x) => x.id === id);
+      const lvl = bCfg ? state.boothLevels[id] || 0 : 0;
+      const plan = bCfg ? getBulkUpgradePlan(bCfg.baseCost, bCfg.costScale, lvl, buyMultiplier, state.serenity, null) : { canBuy: false };
+      if (bCfg && isBoothSpotAvailable(bCfg.boothIdx) && plan.canBuy) {
+        state.serenity -= plan.cost;
+        state.boothLevels[id] = lvl + plan.count;
+        boughtLevels = plan.count;
+        const coord = BOOTH_COORDS[bCfg.boothIdx];
+        const newLvl = state.boothLevels[id];
+        if (coord) {
+          addPopup(coord.x, coord.y - 28, `✨ Tier ${newLvl}!`, '#ec4899');
+        }
       }
     } else if (action === 'buy-furniture') {
       const f = DATA.furniture.find((x) => x.id === id);
-      const cost = getFurnitureCost(f);
-      if (f && (state.furniture[id] || 0) < f.maxLevel && state.serenity >= cost) {
-        state.serenity -= cost;
-        state.furniture[id] = (state.furniture[id] || 0) + 1;
+      const lvl = f ? state.furniture[id] || 0 : 0;
+      const plan = f ? getBulkUpgradePlan(f.baseCost, f.costScale, lvl, buyMultiplier, state.serenity, f.maxLevel) : { canBuy: false };
+      if (f && plan.canBuy) {
+        state.serenity -= plan.cost;
+        state.furniture[id] = lvl + plan.count;
+        boughtLevels = plan.count;
+        if (id === 'podium') {
+          addPopup(175, 155, `⏱️ Bake ${getOvenBakeDuration().toFixed(2)}s!`, '#8b5cf6');
+        }
       }
     } else if (action === 'buy-staff') {
       const s = DATA.staff.find((x) => x.id === id);
-      const cost = getStaffCost(s);
-      if (s && state.starlight >= cost) {
-        state.starlight -= cost;
-        state.staff[id] = (state.staff[id] || 0) + 1;
+      const lvl = s ? state.staff[id] || 0 : 0;
+      const plan = s ? getBulkUpgradePlan(s.baseCost, s.costScale, lvl, buyMultiplier, state.starlight, null) : { canBuy: false };
+      if (s && plan.canBuy) {
+        state.starlight -= plan.cost;
+        state.staff[id] = lvl + plan.count;
+        boughtLevels = plan.count;
         syncStaffActors();
       }
     } else if (action === 'buy-gear') {
       const g = DATA.gear.find((x) => x.id === id);
-      const cost = getGearCost(g);
-      if (g && (state.gear[id] || 0) < g.maxLevel && state.serenity >= cost) {
-        state.serenity -= cost;
-        state.gear[id] = (state.gear[id] || 0) + 1;
+      const lvl = g ? state.gear[id] || 0 : 0;
+      const plan = g ? getBulkUpgradePlan(g.baseCost, g.costScale, lvl, buyMultiplier, state.serenity, g.maxLevel) : { canBuy: false };
+      if (g && plan.canBuy) {
+        state.serenity -= plan.cost;
+        state.gear[id] = lvl + plan.count;
+        boughtLevels = plan.count;
+      }
+    } else if (action === 'buy-blessing') {
+      const bl = DATA.shardBlessings.find((x) => x.id === id);
+      const lvl = bl ? state.blessings[id] || 0 : 0;
+      const plan = bl ? getBulkUpgradePlan(bl.baseCost, bl.costScale, lvl, buyMultiplier, state.shards || 0, bl.maxLevel) : { canBuy: false };
+      if (bl && plan.canBuy) {
+        state.shards -= plan.cost;
+        state.blessings[id] = lvl + plan.count;
+        boughtLevels = plan.count;
       }
     } else if (action === 'unlock-loc') {
-      const loc = DATA.locations.find((x) => x.id === id);
-      if (loc && !state.unlockedLocations.includes(id) && state.serenity >= loc.cost) {
+      const lIdx = DATA.locations.findIndex((x) => x.id === id);
+      const loc = DATA.locations[lIdx];
+      const prevUnlocked = lIdx === 0 || state.unlockedLocations.includes(DATA.locations[lIdx - 1].id);
+      if (loc && prevUnlocked && !state.unlockedLocations.includes(id) && state.serenity >= loc.cost) {
         state.serenity -= loc.cost;
         state.unlockedLocations.push(id);
         state.locationId = id;
+        boughtLevels = 1;
       }
     } else if (action === 'switch-loc') {
       if (state.unlockedLocations.includes(id)) state.locationId = id;
     } else if (action === 'upgrade-drink') {
-      const d = DATA.drinks.find((x) => x.id === id);
-      const cost = getDrinkUpgradeCost(d);
-      if (d && state.starlight >= cost) {
-        state.starlight -= cost;
-        state.drinks[id] = (state.drinks[id] || 0) + 1;
-        if (state.drinks[id] === 1) state.featuredDrink = id;
+      const dIdx = DATA.drinks.findIndex((x) => x.id === id);
+      const d = DATA.drinks[dIdx];
+      const venueUnlocked = d && isDrinkAvailableInMenu(d);
+      const prevUnlocked = dIdx === 0 || (state.drinks[DATA.drinks[dIdx - 1].id] || 0) > 0;
+      const lvl = d ? state.drinks[id] || 0 : 0;
+      if (d && venueUnlocked && prevUnlocked) {
+        if (lvl === 0) {
+          if (state.starlight >= d.unlockCost) {
+            state.starlight -= d.unlockCost;
+            let gained = 1;
+            if (buyMultiplier !== 1) {
+              const extra = getBulkUpgradePlan(
+                d.upgradeCost,
+                1.48,
+                0,
+                buyMultiplier === 'max' ? 'max' : buyMultiplier - 1,
+                state.starlight,
+                null
+              );
+              if (extra.canBuy) {
+                state.starlight -= extra.cost;
+                gained += extra.count;
+              }
+            }
+            state.drinks[id] = gained;
+            state.featuredDrink = id;
+            boughtLevels = gained;
+          }
+        } else {
+          const plan = getBulkUpgradePlan(d.upgradeCost, 1.48, lvl - 1, buyMultiplier, state.starlight, null);
+          if (plan.canBuy) {
+            state.starlight -= plan.cost;
+            state.drinks[id] = lvl + plan.count;
+            boughtLevels = plan.count;
+          }
+        }
       }
     } else if (action === 'feature-drink') {
       if ((state.drinks[id] || 0) > 0) state.featuredDrink = id;
@@ -2454,32 +3895,51 @@
       const gain = Math.floor(Math.sqrt((state.starlight + state.serenity) / 25000));
       if (gain >= 1) {
         const keepFeathers = (state.feathers || 0) + gain;
+        const keepShards = state.shards || 0;
+        const keepTotalShards = state.totalShardsEarned || 0;
+        const keepBlessings = Object.assign({}, state.blessings);
         const keepMgr = Object.assign({}, state.managerLook);
         const keepStaffLook = JSON.parse(JSON.stringify(state.staffLook));
         state = createDefaultState();
         state.feathers = keepFeathers;
+        state.shards = keepShards;
+        state.totalShardsEarned = keepTotalShards;
+        state.blessings = keepBlessings;
         state.managerLook = keepMgr;
         state.staffLook = keepStaffLook;
         sim.managerActor.queue = [];
         sim.managerActor.hands = [];
         sim.managerActor._navWaypoints = [];
         sim.counterDrinks = [];
-        sim.queueGuests = [];
+        sim.queueParties = [];
         sim.walkingGuests = [];
         sim.booths.forEach((b) => {
           b.status = 'empty';
+          b.partySize = 0;
+          b.seatedCount = 0;
+          b.members = [];
+          b.remainingDrinks = [];
+          b.deliveredDrinks = [];
+          b.pairedPastries = 0;
+          b.hasVip = false;
+          b.archetypeMult = 1.0;
           b.claimedBy = null;
         });
       }
     }
 
+    if (boughtLevels > 0) {
+      advanceQuestProgress('upgrade', boughtLevels);
+    }
+
     saveGame();
     updateHud();
+    renderQuestStrip();
     renderActiveTab();
   });
 
   // ---------------------------------------------------------------------------
-  // 9. MANAGER CREATOR & STAFF WARDROBE STUDIO
+  // 9. MANAGER CREATOR & STAFF WARDROBE STUDIO (With VIP Cosmetic Unlocks)
   // ---------------------------------------------------------------------------
   let studioTarget = 'manager';
   const previewCanvas = document.getElementById('previewCanvas');
@@ -2536,10 +3996,13 @@
 
     const chipHtml = (field, list) =>
       `<div class="chip-row">${list
-        .map(
-          (v) =>
-            `<button class="chip ${look[field] === v ? 'active' : ''}" data-field="${field}" data-val="${v}">${v}</button>`
-        )
+        .map((v) => {
+          const unlocked = isCosmeticUnlocked(v);
+          const rule = (opts.vipUnlocks || {})[v];
+          const tip = unlocked ? v : `${v} — ${rule ? rule.label : 'VIP Unlock'}`;
+          const label = unlocked ? v : `🔒 ${v}`;
+          return `<button class="chip ${look[field] === v ? 'active' : ''} ${!unlocked ? 'vip-locked' : ''}" title="${tip}" data-field="${field}" data-val="${v}" ${unlocked ? '' : 'disabled'}>${label}</button>`;
+        })
         .join('')}</div>`;
 
     const controlsEl = document.getElementById('studioControls');
@@ -2599,9 +4062,11 @@
 
   document.getElementById('studioControls').addEventListener('click', (evt) => {
     const btn = evt.target.closest('[data-field]');
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
+    const val = btn.dataset.val;
+    if (!isCosmeticUnlocked(val)) return;
     const look = getStudioLookObj();
-    look[btn.dataset.field] = btn.dataset.val;
+    look[btn.dataset.field] = val;
     renderStudioControls();
     updateHud();
   });
@@ -2666,27 +4131,51 @@
     document.getElementById('offlineStarlight').textContent = `+${fmt(earnedStar)}`;
     document.getElementById('offlineSerenity').textContent = `+${fmt(earnedSer)}`;
     document.getElementById('offlineServed').textContent = fmt(estServed);
+    saveGame();
     document.getElementById('offlineModal').classList.remove('hidden');
   }
 
   function updateHud() {
     const loc = getLocation();
+    const stars = getCafeStarRating();
     document.getElementById('headerCafeTitle').textContent = state.managerLook.cafeName || 'Cloud Nine Café';
-    document.getElementById('headerSubtitle').textContent = `${loc.name} • ${state.managerLook.title} (${state.managerLook.name})`;
+    document.getElementById('headerSubtitle').textContent = `${loc.name} • ${stars}★ Café • ${state.managerLook.name}`;
 
     document.getElementById('valStarlight').textContent = fmt(state.starlight);
     document.getElementById('rateStarlight').textContent = `(+${fmt(getStarlightPerSec())}/s)`;
     document.getElementById('valSerenity').textContent = fmt(state.serenity);
     document.getElementById('rateSerenity').textContent = `(+${fmt(getSerenityPerSec())}/s)`;
+    document.getElementById('valShards').textContent = fmt(state.shards || 0);
     document.getElementById('valFeathers').textContent = fmt(state.feathers);
 
     document.getElementById('hudLocation').textContent = `${loc.icon} ${loc.name}`;
-    document.getElementById('hudCombo').textContent = `🔥 Combo x${sim.combo.toFixed(1)}`;
+    document.getElementById('hudStarRating').textContent = `⭐ ${stars}★ Café`;
+    document.getElementById('hudCombo').textContent = `🔥 x${sim.combo.toFixed(1)}`;
+
+    // Single Dynamic Event / VIP / Rush / Sky Pill
+    const evPill = document.getElementById('hudEventPill');
+    if (evPill) {
+      evPill.classList.remove('ready', 'active-sky', 'active-rush');
+      if (sim.rushTimer > 0) {
+        evPill.classList.add('active-rush');
+        evPill.textContent = `⚡ Rush ${Math.ceil(sim.rushTimer)}s (${sim.rushServedCount}/5)`;
+      } else if (sim.eventCharge >= 100) {
+        evPill.classList.add('ready');
+        evPill.textContent = sim.nextTriggerMode === 'vip' ? '⭐ Invite VIP!' : '⚡ Start Rush!';
+      } else if (sim.skyEvent) {
+        evPill.classList.add('active-sky');
+        evPill.textContent = `${sim.skyEvent.name} (${Math.ceil(sim.skyEvent.timer)}s)`;
+      } else {
+        evPill.textContent = `🌤️ ${sim.nextTriggerMode === 'vip' ? 'VIP' : 'Rush'} ${Math.floor(sim.eventCharge)}%`;
+      }
+    }
+
     const mgr = sim.managerActor;
-    document.getElementById('hudManagerStatus').textContent = `👑 Manager: ${mgr.statusText} (Queue: ${mgr.queue.length}/${CFG.maxManagerQueue})`;
+    document.getElementById('hudManagerStatus').textContent = `👑 Queue: ${mgr.queue.length}/${CFG.maxManagerQueue}`;
   }
 
   canvas.addEventListener('click', handleCanvasClick);
+  document.getElementById('hudEventPill').addEventListener('click', triggerHudEventAction);
 
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2703,8 +4192,8 @@
     sim.booths.forEach((b) => {
       if (b.claimedBy === 'manager') b.claimedBy = null;
     });
-    sim.queueGuests.forEach((g) => {
-      if (g.claimedBy === 'manager') g.claimedBy = null;
+    sim.queueParties.forEach((p) => {
+      if (p.claimedBy === 'manager') p.claimedBy = null;
     });
     sim.counterDrinks.forEach((c) => {
       if (c.claimedBy === 'manager') c.claimedBy = null;
@@ -2727,6 +4216,7 @@
     document.getElementById('offlineModal').classList.add('hidden');
     saveGame();
     updateHud();
+    renderQuestStrip();
     renderActiveTab();
   });
 
@@ -2755,14 +4245,23 @@
     sim.managerActor.hands = [];
     sim.managerActor._navWaypoints = [];
     sim.counterDrinks = [];
-    sim.queueGuests = [];
+    sim.queueParties = [];
     sim.walkingGuests = [];
     sim.booths.forEach((b) => {
       b.status = 'empty';
+      b.partySize = 0;
+      b.seatedCount = 0;
+      b.members = [];
+      b.remainingDrinks = [];
+      b.deliveredDrinks = [];
+      b.pairedPastries = 0;
+      b.hasVip = false;
+      b.archetypeMult = 1.0;
       b.claimedBy = null;
     });
     saveGame('🔄 Reset Complete');
     updateHud();
+    renderQuestStrip();
     renderActiveTab();
   });
 
@@ -2778,9 +4277,10 @@
   loadGame();
   initSprites();
   syncStaffActors();
-  spawnGuest();
+  spawnParty(false);
   checkOfflineProgress();
   updateHud();
+  renderQuestStrip();
   renderActiveTab();
 
   let lastTs = performance.now();
@@ -2798,6 +4298,7 @@
       uiRefreshAcc += dt;
       if (uiRefreshAcc >= 0.45) {
         uiRefreshAcc = 0;
+        renderQuestStrip();
         renderActiveTab();
       }
     } catch (err) {
