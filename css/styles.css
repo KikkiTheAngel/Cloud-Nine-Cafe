@@ -1273,3 +1273,119 @@ body {
   color: #94a3b8;
   border-color: #e2e8f0;
 }
+
+/* Contextual First-Instance Tutorial Banner */
+.tutorial-banner {
+  background: linear-gradient(135deg, #fffbeb 0%, #f5f3ff 55%, #fdf2f8 100%);
+  border: 2px solid #f59e0b;
+  border-radius: var(--radius-lg);
+  padding: 10px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  box-shadow: var(--shadow-soft);
+}
+
+.tutorial-banner.hidden {
+  display: none;
+}
+
+.tutorial-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tutorial-badge {
+  background: #7c3aed;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 4px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tutorial-content strong {
+  display: block;
+  font-size: 0.88rem;
+  color: var(--ink-main);
+}
+
+.tutorial-content p {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.tutorial-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-tutorial-next {
+  border: none;
+  background: linear-gradient(135deg, #f59e0b, #ec4899);
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.76rem;
+  padding: 6px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.btn-tutorial-skip {
+  border: 1px solid #ddd6fe;
+  background: #fff;
+  color: var(--ink-muted);
+  font-weight: 700;
+  font-size: 0.74rem;
+  padding: 6px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+/* Help Modal */
+.help-modal {
+  max-width: 620px;
+}
+
+.help-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.help-section {
+  background: #faf8ff;
+  border: 1.5px solid var(--card-border);
+  border-radius: var(--radius-md);
+  padding: 11px 13px;
+}
+
+.help-section h3 {
+  font-size: 0.9rem;
+  color: var(--ink-main);
+  margin-bottom: 6px;
+}
+
+.help-section ul {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  line-height: 1.38;
+}
+
+.help-section code {
+  background: #ede9fe;
+  color: #5b21b6;
+  padding: 1px 5px;
+  border-radius: 5px;
+}

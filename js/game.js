@@ -206,6 +206,8 @@
       drinks: buildMap(DATA.drinks, (_, idx) => (idx === 0 ? 1 : 0)),
       blessings: buildMap(DATA.shardBlessings, () => 0),
       managerLook: defaultAppearance(),
+      tutorialSeen: {},
+      tutorialSkipped: false,
       lastSavedAt: Date.now()
     };
   }
@@ -284,6 +286,8 @@
         const savedLook = parsed.staffLook && typeof parsed.staffLook[s.id] === 'object' ? parsed.staffLook[s.id] : {};
         state.staffLook[s.id] = Object.assign(base.staffLook[s.id], savedLook);
       });
+      state.tutorialSeen = parsed.tutorialSeen && typeof parsed.tutorialSeen === 'object' ? parsed.tutorialSeen : {};
+      state.tutorialSkipped = Boolean(parsed.tutorialSkipped);
     } catch (_) {
       state = createDefaultState();
     }
@@ -368,6 +372,7 @@
     state.ovenBatches += 1;
     advanceQuestProgress('bake', 1);
     if (!silent) addPopup(175, 155, '🥐 Baking Batch!', '#ec4899');
+    triggerTutorialStep('pastry_case');
     return true;
   }
 
@@ -1794,6 +1799,7 @@
       p.life -= dt;
       if (p.life <= 0) sim.popups.splice(i, 1);
     }
+    evaluateContextualTutorials();
   }
 
   // ---------------------------------------------------------------------------
@@ -1816,6 +1822,130 @@
       getBoothLevel,
       getBoothBonusPct
     });
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // 7B. FIRST-INSTANCE CONTEXTUAL TUTORIAL & HELP MODAL
+  // ---------------------------------------------------------------------------
+  const TUTORIAL_STEPS = {
+    welcome: {
+      title: 'Seat Your First Guests',
+      body: 'Click a party at the bakery counter (or register) once their order is ready to assign them to an open table.'
+    },
+    pastry_case: {
+      title: 'Bakery Oven & Pastry Pairing',
+      body: 'Click the glass pastry case (🥐) or Menu tab to bake batches. Paired orders earn 2× 💖 Serenity!'
+    },
+    counter_drinks: {
+      title: 'Deliver Drinks from Backwall Coasters',
+      body: 'Click prepared drinks on the backwall counter (up to 2 at a time) and deliver them to the matching table.'
+    },
+    dirty_table: {
+      title: 'Bus Dirty Tables',
+      body: 'After guests finish sipping, click 🍽️✨ tables to clear them and earn Serenity tips.'
+    },
+    staff_angels: {
+      title: 'Staff Angels Unlocked',
+      body: 'You can now afford a Staff Angel! Open the 👼 Staff tab to hire helpers and unlock Lv.5/10/15 automation.'
+    },
+    event_gauge: {
+      title: 'VIP Critics & Rush Waves Ready',
+      body: 'The HUD event pill is at 100%! Click it to invite a VIP Critic (💎 Shards) or start a 25s Rush.'
+    },
+    venues_ascend: {
+      title: 'New Venues & Ascension Available',
+      body: 'Check the 🏰 Locations tab to expand into new venues with exclusive recipes, Blessings, and Ascension.'
+    }
+  };
+  const TUTORIAL_ORDER = Object.keys(TUTORIAL_STEPS);
+  const TUTORIAL_GLOBAL_KEY = 'cloudNineCafe_tutorial_done_v1';
+
+  const tutorialSim = {
+    queue: [],
+    active: null,
+    shownCount: 0
+  };
+
+  function isFirstInstanceTutorialAllowed() {
+    if (state.tutorialSkipped) return false;
+    if (safeStorage.get(TUTORIAL_GLOBAL_KEY) === '1') return false;
+    return true;
+  }
+
+  function markTutorialFinished() {
+    state.tutorialSkipped = true;
+    tutorialSim.queue = [];
+    tutorialSim.active = null;
+    safeStorage.set(TUTORIAL_GLOBAL_KEY, '1');
+    saveGame();
+    renderTutorialBanner();
+  }
+
+  function triggerTutorialStep(stepId) {
+    if (!TUTORIAL_STEPS[stepId]) return;
+    if (!isFirstInstanceTutorialAllowed()) return;
+    if (state.tutorialSeen && state.tutorialSeen[stepId]) return;
+    if (tutorialSim.active && tutorialSim.active.id === stepId) return;
+    if (tutorialSim.queue.some((s) => s.id === stepId)) return;
+
+    state.tutorialSeen[stepId] = true;
+    tutorialSim.queue.push({ id: stepId, ...TUTORIAL_STEPS[stepId] });
+    if (!tutorialSim.active) {
+      tutorialSim.active = tutorialSim.queue.shift();
+      tutorialSim.shownCount += 1;
+    }
+    saveGame();
+    renderTutorialBanner();
+  }
+
+  function evaluateContextualTutorials() {
+    if (!isFirstInstanceTutorialAllowed()) return;
+    if (!state.tutorialSeen.welcome) {
+      triggerTutorialStep('welcome');
+    }
+    if (sim.counterDrinks.length > 0 && !state.tutorialSeen.counter_drinks) {
+      triggerTutorialStep('counter_drinks');
+    }
+    if (sim.booths.some((b) => b.status === 'dirty') && !state.tutorialSeen.dirty_table) {
+      triggerTutorialStep('dirty_table');
+    }
+    if (state.starlight >= 50 && !state.tutorialSeen.staff_angels) {
+      triggerTutorialStep('staff_angels');
+    }
+    if (sim.eventCharge >= 100 && !state.tutorialSeen.event_gauge) {
+      triggerTutorialStep('event_gauge');
+    }
+    if (state.serenity >= 1200 && !state.tutorialSeen.venues_ascend) {
+      triggerTutorialStep('venues_ascend');
+    }
+  }
+
+  function renderTutorialBanner() {
+    const banner = document.getElementById('tutorialBanner');
+    if (!banner) return;
+    if (!tutorialSim.active || !isFirstInstanceTutorialAllowed()) {
+      banner.classList.add('hidden');
+      return;
+    }
+    banner.classList.remove('hidden');
+    const badge = document.getElementById('tutorialStepBadge');
+    const title = document.getElementById('tutorialTitle');
+    const body = document.getElementById('tutorialBody');
+    const total = Math.max(tutorialSim.shownCount, Object.keys(state.tutorialSeen || {}).length);
+    if (badge) badge.textContent = `Tip ${tutorialSim.shownCount}/${Math.max(total, TUTORIAL_ORDER.length)}`;
+    if (title) title.textContent = tutorialSim.active.title;
+    if (body) body.textContent = tutorialSim.active.body;
+  }
+
+  function openHelpModal() {
+    const modal = document.getElementById('helpModal');
+    if (modal) modal.classList.remove('hidden');
+  }
+
+  function closeHelpModal() {
+    const modal = document.getElementById('helpModal');
+    if (modal) modal.classList.add('hidden');
   }
 
   // ---------------------------------------------------------------------------
@@ -2507,6 +2637,8 @@
       if (pill) {
         buyMultiplier = pill.dataset.mult === 'max' ? 'max' : parseInt(pill.dataset.mult, 10);
         renderActiveTab(true);
+      evaluateContextualTutorials();
+      renderTutorialBanner();
         return;
       }
       if (evt.target.closest('#btnCycleMult')) {
@@ -2769,6 +2901,18 @@
 
     document.getElementById('btnManualSave').addEventListener('click', () => saveGame('💾 Saved!'));
     document.getElementById('btnOpenCreator').addEventListener('click', () => openCreatorModal('manager'));
+    document.getElementById('btnOpenHelp').addEventListener('click', openHelpModal);
+    document.getElementById('btnCloseHelp').addEventListener('click', closeHelpModal);
+    document.getElementById('btnDoneHelp').addEventListener('click', closeHelpModal);
+    document.getElementById('btnTutorialNext').addEventListener('click', () => {
+      tutorialSim.active = tutorialSim.queue.length > 0 ? tutorialSim.queue.shift() : null;
+      if (tutorialSim.active) tutorialSim.shownCount += 1;
+      if (!tutorialSim.active && Object.keys(state.tutorialSeen || {}).length >= TUTORIAL_ORDER.length) {
+        safeStorage.set(TUTORIAL_GLOBAL_KEY, '1');
+      }
+      renderTutorialBanner();
+    });
+    document.getElementById('btnTutorialSkip').addEventListener('click', markTutorialFinished);
     document.getElementById('btnCloseCreator').addEventListener('click', () => {
       document.getElementById('creatorModal').classList.add('hidden');
       saveGame();
@@ -2807,6 +2951,7 @@
       btn.classList.remove('confirming');
       btn.textContent = '🗑️ Reset';
       safeStorage.remove(CFG.saveKey);
+      safeStorage.remove(TUTORIAL_GLOBAL_KEY);
       state = createDefaultState();
       clearTransientSimState();
       cachedRates = computeRates();

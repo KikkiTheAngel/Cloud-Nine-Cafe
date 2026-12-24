@@ -43,9 +43,25 @@
         <span class="save-badge" id="saveStatus" title="Autosaves every 15 minutes and when closing tab">☁️ Autosaved</span>
         <button class="btn-header" id="btnManualSave" title="Force save progress now">💾 Save</button>
         <button class="btn-header primary" id="btnOpenCreator" title="Customize your Manager and Staff Angels">👑 Manager</button>
+        <button class="btn-header" id="btnOpenHelp" title="Open the game mechanics &amp; help guide">❓ Help</button>
         <button class="btn-header danger" id="btnResetGame" title="Reset progress (click twice to confirm)">🗑️ Reset</button>
       </div>
     </header>
+
+    <!-- Contextual First-Instance Tutorial Banner (shown only once per unlocked feature) -->
+    <div class="tutorial-banner hidden" id="tutorialBanner" role="region" aria-label="Tutorial Guide">
+      <div class="tutorial-content">
+        <span class="tutorial-badge" id="tutorialStepBadge">Tutorial 1/1</span>
+        <div>
+          <strong id="tutorialTitle">Welcome to Cloud Nine Café!</strong>
+          <p id="tutorialBody">Click a guest party at the bakery counter to seat them, then deliver their drinks from the backwall counter.</p>
+        </div>
+      </div>
+      <div class="tutorial-actions">
+        <button class="btn-tutorial-next" id="btnTutorialNext">Got it ✓</button>
+        <button class="btn-tutorial-skip" id="btnTutorialSkip" title="Dismiss all remaining tutorial tips">Skip</button>
+      </div>
+    </div>
 
     <!-- Main Workspace: Bakery & Diner Floor + Management Panel -->
     <main class="workspace">
@@ -145,6 +161,50 @@
         </div>
       </div>
       <button class="btn-primary full-w" id="btnClaimOffline">Collect &amp; Resume Shift ✨</button>
+    </div>
+  </div>
+
+  <!-- Help & Mechanics Guide Modal -->
+  <div class="modal-backdrop hidden" id="helpModal">
+    <div class="modal help-modal">
+      <div class="modal-header">
+        <div>
+          <h2>❓ Cloud Nine Café — Mechanics &amp; Field Guide</h2>
+          <p class="modal-sub">Everything you need to run your bakery, guests, angels, and venues</p>
+        </div>
+        <button class="btn-close" id="btnCloseHelp" aria-label="Close">✕</button>
+      </div>
+      <div class="help-body">
+        <div class="help-section">
+          <h3>👑 Manager Floor Loop</h3>
+          <ul>
+            <li><strong>Seat Guests:</strong> Click a party at the bakery counter (or the register) once their order is ready.</li>
+            <li><strong>Serve Drinks:</strong> Click drinks on the backwall coasters (up to 2 in hand) and deliver to their table.</li>
+            <li><strong>Pair Pastries:</strong> Click the pastry case/oven (<code>🥐</code>) to bake batches for <strong>2× 💖 Serenity</strong> on paired orders.</li>
+            <li><strong>Clear &amp; Surge:</strong> Bus dirty tables (<code>🍽️✨</code>) to the Dish Tub, click coffee machines for <strong>+25% Brew Surge</strong>, and catch <code>🪶</code> wisps.</li>
+          </ul>
+        </div>
+        <div class="help-section">
+          <h3>👥 Guests, Star Rating &amp; Wait Pacing</h3>
+          <ul>
+            <li>Completing <strong>Shift Quests</strong> raises your Café Star Rating (<code>1★–5★</code>), gradually increasing party sizes and arrival flow.</li>
+            <li>When seating is tight or full, new guest arrivals slow automatically to stagger wait times.</li>
+            <li>Order readiness staggers with pastry stock and active oven timers (<code>⏳🥐</code>) so stock can build up.</li>
+          </ul>
+        </div>
+        <div class="help-section">
+          <h3>👼 Staff Angels, Events &amp; Progression</h3>
+          <ul>
+            <li><strong>Staff Angels:</strong> Hire and train Pip, Mina, Sora, and Aurelia for automated floor roles and Lv.5/10/15 milestones.</li>
+            <li><strong>VIP Critics &amp; Rush Waves:</strong> Fill the event gauge in the HUD to invite VIP Critics (<code>💎 Shards</code>) or trigger a 25s Rush.</li>
+            <li><strong>Venues &amp; Ascension:</strong> Unlock new locations for multipliers &amp; exclusive drinks, spend 💎 on Blessings, and Ascend for 🪶 Feathers.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="modal-note">First-instance tutorial tips only trigger once per save; use this guide anytime.</span>
+        <button class="btn-primary" id="btnDoneHelp">Back to Café ✨</button>
+      </div>
     </div>
   </div>
 
