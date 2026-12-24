@@ -8,6 +8,7 @@
  */
 (function () {
   'use strict';
+  try {
 
   const shadeCache = Object.create(null);
 
@@ -989,4 +990,8 @@
   }
 
   window.CafeRenderer = { createRenderer };
+  } catch (err) {
+    console.error('CafeRenderer init error:', err);
+    if (window.__showCafeBootError) window.__showCafeBootError(err, 'renderer.js');
+  }
 })();

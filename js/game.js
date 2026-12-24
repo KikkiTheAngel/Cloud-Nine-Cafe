@@ -9,6 +9,7 @@
  */
 (function () {
   'use strict';
+  try {
 
   const CFG = window.MASTER_CONFIG;
   const DATA = window.GAME_DATA;
@@ -445,7 +446,7 @@
     };
   }
 
-  let cachedRates = computeRates();
+  let cachedRates = { starPerSec: 0, serPerSec: 1 };
 
   function getOfflineEfficiencyPct() {
     let pct = 20;
@@ -1796,50 +1797,17 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 7. INITIALIZE 2.5D RENDERER
+  // 7. RENDERER & UI STATE REFERENCES (INITIALIZED INSIDE startGame)
   // ---------------------------------------------------------------------------
-  const canvas = document.getElementById('cafeCanvas');
-  const rendererFactory =
-    window.CafeRenderer && typeof window.CafeRenderer.createRenderer === 'function'
-      ? window.CafeRenderer
-      : {
-          createRenderer(c) {
-            const fallbackCtx = c.getContext('2d');
-            return {
-              drawChibiCharacter() {},
-              renderScene(st) {
-                fallbackCtx.fillStyle = '#f3e8ff';
-                fallbackCtx.fillRect(0, 0, c.width, c.height);
-                fallbackCtx.fillStyle = '#4c1d95';
-                fallbackCtx.font = 'bold 16px sans-serif';
-                fallbackCtx.textAlign = 'center';
-                fallbackCtx.fillText(
-                  `☕ ${st.managerLook.cafeName || 'Cloud Nine Café'} — Upload js/renderer.js for 2.5D Stage`,
-                  c.width / 2,
-                  c.height / 2
-                );
-              }
-            };
-          }
-        };
-  const renderer = rendererFactory.createRenderer(canvas, {
-    DATA,
-    COUNTER_SLOTS,
-    DISHTUB_POS,
-    TIER1_SEATS,
-    TIER1_CUPS,
-    TIER2_SEATS,
-    TIER2_CUPS,
-    TIER3_SEATS,
-    TIER3_CUPS,
-    QUEUE_FRONT_Y,
-    QUEUE_PARTY_OFFSETS,
-    loadedSprites,
-    computePathPoints,
-    fmt
-  });
+  let canvas = null;
+  let renderer = null;
+  let previewCanvas = null;
+  let pCtx = null;
+  let hudEls = {};
+  const hudCache = Object.create(null);
 
   function renderCafe() {
+    if (!renderer) return;
     renderer.renderScene(state, sim, {
       loc: getLocation(),
       drinksById: BY_ID.drinks,
@@ -2307,208 +2275,6 @@
     }
   }
 
-  // Event listeners for Quest Strip, Multiplier Bar, and Management Tabs
-  document.getElementById('buyMultBar').addEventListener('click', (evt) => {
-    const pill = evt.target.closest('[data-mult]');
-    if (pill) {
-      buyMultiplier = pill.dataset.mult === 'max' ? 'max' : parseInt(pill.dataset.mult, 10);
-      renderActiveTab(true);
-      return;
-    }
-    if (evt.target.closest('#btnCycleMult')) {
-      buyMultiplier = MULT_OPTIONS[(MULT_OPTIONS.indexOf(buyMultiplier) + 1) % MULT_OPTIONS.length];
-      renderActiveTab(true);
-    }
-  });
-
-  document.getElementById('questStrip').addEventListener('click', (evt) => {
-    const btn = evt.target.closest('[data-qaction]');
-    if (!btn) return;
-    if (btn.dataset.qaction === 'toggle') {
-      questsExpanded = !questsExpanded;
-      renderQuestStrip();
-      return;
-    }
-    if (btn.dataset.qaction === 'claim') {
-      const idx = parseInt(btn.dataset.qidx, 10);
-      const q = state.quests[idx];
-      if (q && q.progress >= q.target) {
-        if (q.rewardType === 'shard') {
-          state.shards = (state.shards || 0) + q.reward;
-          state.totalShardsEarned = (state.totalShardsEarned || 0) + q.reward;
-        } else if (q.rewardType === 'serenity') {
-          state.serenity += q.reward;
-        } else {
-          state.starlight += q.reward;
-        }
-        const prevStar = getCafeStarRating();
-        state.questsCompleted = (state.questsCompleted || 0) + 1;
-        state.questSeed = (state.questSeed || 3) + 1;
-        state.quests[idx] = generateQuest(state.questSeed, state.questsCompleted);
-        const newStar = getCafeStarRating();
-        if (newStar > prevStar) addPopup(420, 210, `⭐⭐ CAFÉ REACHED ${newStar}★ RATING! ⭐⭐`, '#f59e0b');
-        saveGame('⭐ Quest Claimed!');
-        updateHud(true);
-        renderQuestStrip();
-      }
-    }
-  });
-
-  document.getElementById('tabContent').addEventListener('click', (evt) => {
-    const btn = evt.target.closest('[data-action]');
-    if (!btn) return;
-    const action = btn.dataset.action;
-    const id = btn.dataset.id;
-
-    if (action === 'set-furn-filter') {
-      furnitureFilter = id;
-      renderActiveTab(true);
-      return;
-    }
-    if (action === 'bake-pastry') {
-      queuePastryBatch(false);
-      renderActiveTab(true);
-      return;
-    }
-    if (action === 'customize-manager') {
-      openCreatorModal('manager');
-      return;
-    }
-    if (action === 'customize-staff') {
-      openCreatorModal(id);
-      return;
-    }
-
-    let boughtLevels = 0;
-
-    if (action === 'buy-machine') {
-      const m = BY_ID.machines[id];
-      const idx = DATA.machines.indexOf(m);
-      const prevOk = idx === 0 || (state.machines[DATA.machines[idx - 1].id] || 0) > 0;
-      const lvl = m ? state.machines[id] || 0 : 0;
-      const plan = m ? getBulkUpgradePlan(m.baseCost, m.costScale, lvl, buyMultiplier, state.starlight, null) : { canBuy: false };
-      if (m && prevOk && plan.canBuy) {
-        state.starlight -= plan.cost;
-        state.machines[id] = lvl + plan.count;
-        boughtLevels = plan.count;
-      }
-    } else if (action === 'upgrade-booth') {
-      const b = BY_ID.boothUpgrades[id];
-      const lvl = b ? state.boothLevels[id] || 0 : 0;
-      const plan = b ? getBulkUpgradePlan(b.baseCost, b.costScale, lvl, buyMultiplier, state.serenity, null) : { canBuy: false };
-      if (b && isBoothSpotAvailable(b.boothIdx) && plan.canBuy) {
-        state.serenity -= plan.cost;
-        state.boothLevels[id] = lvl + plan.count;
-        boughtLevels = plan.count;
-        const coord = BOOTH_COORDS[b.boothIdx];
-        if (coord) addPopup(coord.x, coord.y - 28, `✨ Tier ${state.boothLevels[id]}!`, '#ec4899');
-      }
-    } else if (action === 'buy-furniture') {
-      const f = BY_ID.furniture[id];
-      const lvl = f ? state.furniture[id] || 0 : 0;
-      const plan = f ? getBulkUpgradePlan(f.baseCost, f.costScale, lvl, buyMultiplier, state.serenity, f.maxLevel) : { canBuy: false };
-      if (f && plan.canBuy) {
-        state.serenity -= plan.cost;
-        state.furniture[id] = lvl + plan.count;
-        boughtLevels = plan.count;
-        if (id === 'podium') addPopup(175, 155, `⏱️ Bake ${getOvenBakeDuration().toFixed(2)}s!`, '#8b5cf6');
-      }
-    } else if (action === 'buy-staff') {
-      const s = BY_ID.staff[id];
-      const lvl = s ? state.staff[id] || 0 : 0;
-      const plan = s ? getBulkUpgradePlan(s.baseCost, s.costScale, lvl, buyMultiplier, state.starlight, null) : { canBuy: false };
-      if (s && plan.canBuy) {
-        state.starlight -= plan.cost;
-        state.staff[id] = lvl + plan.count;
-        boughtLevels = plan.count;
-        syncStaffActors();
-      }
-    } else if (action === 'buy-gear') {
-      const g = BY_ID.gear[id];
-      const lvl = g ? state.gear[id] || 0 : 0;
-      const plan = g ? getBulkUpgradePlan(g.baseCost, g.costScale, lvl, buyMultiplier, state.serenity, g.maxLevel) : { canBuy: false };
-      if (g && plan.canBuy) {
-        state.serenity -= plan.cost;
-        state.gear[id] = lvl + plan.count;
-        boughtLevels = plan.count;
-      }
-    } else if (action === 'buy-blessing') {
-      const bl = BY_ID.shardBlessings[id];
-      const lvl = bl ? state.blessings[id] || 0 : 0;
-      const plan = bl ? getBulkUpgradePlan(bl.baseCost, bl.costScale, lvl, buyMultiplier, state.shards || 0, bl.maxLevel) : { canBuy: false };
-      if (bl && plan.canBuy) {
-        state.shards -= plan.cost;
-        state.blessings[id] = lvl + plan.count;
-        boughtLevels = plan.count;
-      }
-    } else if (action === 'unlock-loc') {
-      const loc = BY_ID.locations[id];
-      const idx = DATA.locations.indexOf(loc);
-      const prevOk = idx === 0 || state.unlockedLocations.includes(DATA.locations[idx - 1].id);
-      if (loc && prevOk && !state.unlockedLocations.includes(id) && state.serenity >= loc.cost) {
-        state.serenity -= loc.cost;
-        state.unlockedLocations.push(id);
-        state.locationId = id;
-        boughtLevels = 1;
-      }
-    } else if (action === 'switch-loc') {
-      if (state.unlockedLocations.includes(id)) state.locationId = id;
-    } else if (action === 'upgrade-drink') {
-      const d = BY_ID.drinks[id];
-      const idx = DATA.drinks.indexOf(d);
-      const prevOk = idx === 0 || (state.drinks[DATA.drinks[idx - 1].id] || 0) > 0;
-      const lvl = d ? state.drinks[id] || 0 : 0;
-      if (d && isDrinkAvailableInMenu(d) && prevOk) {
-        if (lvl === 0 && state.starlight >= d.unlockCost) {
-          state.starlight -= d.unlockCost;
-          let gained = 1;
-          if (buyMultiplier !== 1) {
-            const extra = getBulkUpgradePlan(d.upgradeCost, 1.48, 0, buyMultiplier === 'max' ? 'max' : buyMultiplier - 1, state.starlight, null);
-            if (extra.canBuy) {
-              state.starlight -= extra.cost;
-              gained += extra.count;
-            }
-          }
-          state.drinks[id] = gained;
-          state.featuredDrink = id;
-          boughtLevels = gained;
-        } else if (lvl > 0) {
-          const plan = getBulkUpgradePlan(d.upgradeCost, 1.48, lvl - 1, buyMultiplier, state.starlight, null);
-          if (plan.canBuy) {
-            state.starlight -= plan.cost;
-            state.drinks[id] = lvl + plan.count;
-            boughtLevels = plan.count;
-          }
-        }
-      }
-    } else if (action === 'feature-drink') {
-      if ((state.drinks[id] || 0) > 0) state.featuredDrink = id;
-    } else if (action === 'set-strategy') {
-      state.strategy = id;
-    } else if (action === 'ascend') {
-      const gain = Math.floor(Math.sqrt((state.starlight + state.serenity) / 25000));
-      if (gain >= 1) {
-        const keep = {
-          feathers: (state.feathers || 0) + gain,
-          shards: state.shards || 0,
-          totalShardsEarned: state.totalShardsEarned || 0,
-          blessings: Object.assign({}, state.blessings),
-          managerLook: Object.assign({}, state.managerLook),
-          staffLook: JSON.parse(JSON.stringify(state.staffLook))
-        };
-        state = Object.assign(createDefaultState(), keep);
-        clearTransientSimState();
-      }
-    }
-
-    if (boughtLevels > 0) advanceQuestProgress('upgrade', boughtLevels);
-    cachedRates = computeRates();
-    saveGame();
-    updateHud(true);
-    renderQuestStrip();
-    renderActiveTab(true);
-  });
-
   function clearTransientSimState() {
     sim.managerActor.queue = [];
     sim.managerActor.hands = [];
@@ -2524,11 +2290,10 @@
   // 9. MANAGER CREATOR & STAFF WARDROBE STUDIO
   // ---------------------------------------------------------------------------
   let studioTarget = 'manager';
-  const previewCanvas = document.getElementById('previewCanvas');
-  const pCtx = previewCanvas.getContext('2d');
   const getStudioLookObj = () => (studioTarget === 'manager' ? state.managerLook : state.staffLook[studioTarget]);
 
   function renderStudioPreview() {
+    if (!pCtx || !previewCanvas || !renderer) return;
     pCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
     const grad = pCtx.createLinearGradient(0, 0, 0, 270);
     grad.addColorStop(0, '#f3e8ff');
@@ -2541,8 +2306,10 @@
       scale: 2.05,
       spriteKey: studioTarget === 'manager' ? 'manager' : `angel_${studioTarget}`
     });
-    document.getElementById('previewCaption').textContent =
-      studioTarget === 'manager' ? `${look.name} • ${look.title}` : `${look.name} • Autonomous Staff`;
+    const cap = document.getElementById('previewCaption');
+    if (cap) {
+      cap.textContent = studioTarget === 'manager' ? `${look.name} • ${look.title}` : `${look.name} • Autonomous Staff`;
+    }
   }
 
   function renderStudioControls() {
@@ -2592,53 +2359,6 @@
     renderStudioControls();
   }
 
-  document.getElementById('studioTargetTabs').addEventListener('click', (evt) => {
-    const btn = evt.target.closest('[data-target]');
-    if (!btn) return;
-    studioTarget = btn.dataset.target;
-    renderStudioControls();
-  });
-
-  document.getElementById('studioControls').addEventListener('click', (evt) => {
-    const btn = evt.target.closest('[data-field]');
-    if (!btn || btn.disabled || !isCosmeticUnlocked(btn.dataset.val)) return;
-    getStudioLookObj()[btn.dataset.field] = btn.dataset.val;
-    renderStudioControls();
-    updateHud(true);
-  });
-
-  document.getElementById('studioControls').addEventListener('input', (evt) => {
-    const look = getStudioLookObj();
-    if (evt.target.id === 'inpCharName') {
-      look.name = evt.target.value.trim() || (studioTarget === 'manager' ? 'Celeste' : 'Angel');
-      renderStudioPreview();
-      updateHud(true);
-    } else if (evt.target.id === 'inpCafeName' && studioTarget === 'manager') {
-      look.cafeName = evt.target.value.trim() || 'Cloud Nine Café';
-      updateHud(true);
-    }
-  });
-
-  document.getElementById('studioControls').addEventListener('change', (evt) => {
-    const look = getStudioLookObj();
-    if (evt.target.id === 'selMgrPerk') {
-      look.perk = evt.target.value;
-      cachedRates = computeRates();
-      updateHud(true);
-    } else if (evt.target.id === 'selStaffRole') {
-      look.role = evt.target.value;
-    }
-  });
-
-  document.getElementById('btnSyncUniforms').addEventListener('click', () => {
-    const color = state.managerLook.outfitColor;
-    DATA.staff.forEach((s) => {
-      state.staffLook[s.id].outfitColor = color;
-    });
-    renderStudioPreview();
-    saveGame('✨ Uniforms Synced!');
-  });
-
   // ---------------------------------------------------------------------------
   // 10. OFFLINE PROGRESSION & DIFF-CACHED HUD UPDATES
   // ---------------------------------------------------------------------------
@@ -2671,23 +2391,6 @@
     saveGame();
     document.getElementById('offlineModal').classList.remove('hidden');
   }
-
-  const hudEls = {
-    title: document.getElementById('headerCafeTitle'),
-    sub: document.getElementById('headerSubtitle'),
-    star: document.getElementById('valStarlight'),
-    starRate: document.getElementById('rateStarlight'),
-    ser: document.getElementById('valSerenity'),
-    serRate: document.getElementById('rateSerenity'),
-    shards: document.getElementById('valShards'),
-    feathers: document.getElementById('valFeathers'),
-    loc: document.getElementById('hudLocation'),
-    rating: document.getElementById('hudStarRating'),
-    combo: document.getElementById('hudCombo'),
-    evPill: document.getElementById('hudEventPill'),
-    mgr: document.getElementById('hudManagerStatus')
-  };
-  const hudCache = Object.create(null);
 
   function setHudText(key, el, text) {
     if (el && hudCache[key] !== text) {
@@ -2734,167 +2437,487 @@
     }
   }
 
-  // Global Header & Canvas Listeners
-  canvas.addEventListener('click', handleCanvasClick);
-  hudEls.evPill.addEventListener('click', triggerHudEventAction);
+  function bindDomAndEvents() {
+    canvas = document.getElementById('cafeCanvas');
+    previewCanvas = document.getElementById('previewCanvas');
+    pCtx = previewCanvas ? previewCanvas.getContext('2d') : null;
 
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      activeTab = btn.dataset.tab;
+    const rendererFactory =
+      window.CafeRenderer && typeof window.CafeRenderer.createRenderer === 'function'
+        ? window.CafeRenderer
+        : {
+            createRenderer(c) {
+              const fallbackCtx = c.getContext('2d');
+              return {
+                drawChibiCharacter() {},
+                renderScene(st) {
+                  fallbackCtx.fillStyle = '#f3e8ff';
+                  fallbackCtx.fillRect(0, 0, c.width, c.height);
+                  fallbackCtx.fillStyle = '#4c1d95';
+                  fallbackCtx.font = 'bold 16px sans-serif';
+                  fallbackCtx.textAlign = 'center';
+                  fallbackCtx.fillText(
+                    `☕ ${st.managerLook.cafeName || 'Cloud Nine Café'}`,
+                    c.width / 2,
+                    c.height / 2
+                  );
+                }
+              };
+            }
+          };
+
+    renderer = rendererFactory.createRenderer(canvas, {
+      DATA,
+      COUNTER_SLOTS,
+      DISHTUB_POS,
+      TIER1_SEATS,
+      TIER1_CUPS,
+      TIER2_SEATS,
+      TIER2_CUPS,
+      TIER3_SEATS,
+      TIER3_CUPS,
+      QUEUE_FRONT_Y,
+      QUEUE_PARTY_OFFSETS,
+      loadedSprites,
+      computePathPoints,
+      fmt
+    });
+
+    hudEls = {
+      title: document.getElementById('headerCafeTitle'),
+      sub: document.getElementById('headerSubtitle'),
+      star: document.getElementById('valStarlight'),
+      starRate: document.getElementById('rateStarlight'),
+      ser: document.getElementById('valSerenity'),
+      serRate: document.getElementById('rateSerenity'),
+      shards: document.getElementById('valShards'),
+      feathers: document.getElementById('valFeathers'),
+      loc: document.getElementById('hudLocation'),
+      rating: document.getElementById('hudStarRating'),
+      combo: document.getElementById('hudCombo'),
+      evPill: document.getElementById('hudEventPill'),
+      mgr: document.getElementById('hudManagerStatus')
+    };
+
+    canvas.addEventListener('click', handleCanvasClick);
+    hudEls.evPill.addEventListener('click', triggerHudEventAction);
+
+    document.getElementById('buyMultBar').addEventListener('click', (evt) => {
+      const pill = evt.target.closest('[data-mult]');
+      if (pill) {
+        buyMultiplier = pill.dataset.mult === 'max' ? 'max' : parseInt(pill.dataset.mult, 10);
+        renderActiveTab(true);
+        return;
+      }
+      if (evt.target.closest('#btnCycleMult')) {
+        buyMultiplier = MULT_OPTIONS[(MULT_OPTIONS.indexOf(buyMultiplier) + 1) % MULT_OPTIONS.length];
+        renderActiveTab(true);
+      }
+    });
+
+    document.getElementById('questStrip').addEventListener('click', (evt) => {
+      const btn = evt.target.closest('[data-qaction]');
+      if (!btn) return;
+      if (btn.dataset.qaction === 'toggle') {
+        questsExpanded = !questsExpanded;
+        renderQuestStrip();
+        return;
+      }
+      if (btn.dataset.qaction === 'claim') {
+        const idx = parseInt(btn.dataset.qidx, 10);
+        const q = state.quests[idx];
+        if (q && q.progress >= q.target) {
+          if (q.rewardType === 'shard') {
+            state.shards = (state.shards || 0) + q.reward;
+            state.totalShardsEarned = (state.totalShardsEarned || 0) + q.reward;
+          } else if (q.rewardType === 'serenity') {
+            state.serenity += q.reward;
+          } else {
+            state.starlight += q.reward;
+          }
+          const prevStar = getCafeStarRating();
+          state.questsCompleted = (state.questsCompleted || 0) + 1;
+          state.questSeed = (state.questSeed || 3) + 1;
+          state.quests[idx] = generateQuest(state.questSeed, state.questsCompleted);
+          const newStar = getCafeStarRating();
+          if (newStar > prevStar) addPopup(420, 210, `⭐⭐ CAFÉ REACHED ${newStar}★ RATING! ⭐⭐`, '#f59e0b');
+          saveGame('⭐ Quest Claimed!');
+          updateHud();
+          renderQuestStrip();
+        }
+      }
+    });
+
+    document.getElementById('tabContent').addEventListener('click', (evt) => {
+      const btn = evt.target.closest('[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const id = btn.dataset.id;
+
+      if (action === 'set-furn-filter') {
+        furnitureFilter = id;
+        renderActiveTab(true);
+        return;
+      }
+      if (action === 'bake-pastry') {
+        queuePastryBatch(false);
+        renderActiveTab(true);
+        return;
+      }
+      if (action === 'customize-manager') {
+        openCreatorModal('manager');
+        return;
+      }
+      if (action === 'customize-staff') {
+        openCreatorModal(id);
+        return;
+      }
+
+      let boughtLevels = 0;
+
+      if (action === 'buy-machine') {
+        const m = BY_ID.machines[id];
+        const idx = DATA.machines.indexOf(m);
+        const prevOk = idx === 0 || (state.machines[DATA.machines[idx - 1].id] || 0) > 0;
+        const lvl = m ? state.machines[id] || 0 : 0;
+        const plan = m ? getBulkUpgradePlan(m.baseCost, m.costScale, lvl, buyMultiplier, state.starlight, null) : { canBuy: false };
+        if (m && prevOk && plan.canBuy) {
+          state.starlight -= plan.cost;
+          state.machines[id] = lvl + plan.count;
+          boughtLevels = plan.count;
+        }
+      } else if (action === 'upgrade-booth') {
+        const b = BY_ID.boothUpgrades[id];
+        const lvl = b ? state.boothLevels[id] || 0 : 0;
+        const plan = b ? getBulkUpgradePlan(b.baseCost, b.costScale, lvl, buyMultiplier, state.serenity, null) : { canBuy: false };
+        if (b && isBoothSpotAvailable(b.boothIdx) && plan.canBuy) {
+          state.serenity -= plan.cost;
+          state.boothLevels[id] = lvl + plan.count;
+          boughtLevels = plan.count;
+          const coord = BOOTH_COORDS[b.boothIdx];
+          if (coord) addPopup(coord.x, coord.y - 28, `✨ Tier ${state.boothLevels[id]}!`, '#ec4899');
+        }
+      } else if (action === 'buy-furniture') {
+        const f = BY_ID.furniture[id];
+        const lvl = f ? state.furniture[id] || 0 : 0;
+        const plan = f ? getBulkUpgradePlan(f.baseCost, f.costScale, lvl, buyMultiplier, state.serenity, f.maxLevel) : { canBuy: false };
+        if (f && plan.canBuy) {
+          state.serenity -= plan.cost;
+          state.furniture[id] = lvl + plan.count;
+          boughtLevels = plan.count;
+          if (id === 'podium') addPopup(175, 155, `⏱️ Bake ${getOvenBakeDuration().toFixed(2)}s!`, '#8b5cf6');
+        }
+      } else if (action === 'buy-staff') {
+        const s = BY_ID.staff[id];
+        const lvl = s ? state.staff[id] || 0 : 0;
+        const plan = s ? getBulkUpgradePlan(s.baseCost, s.costScale, lvl, buyMultiplier, state.starlight, null) : { canBuy: false };
+        if (s && plan.canBuy) {
+          state.starlight -= plan.cost;
+          state.staff[id] = lvl + plan.count;
+          boughtLevels = plan.count;
+          syncStaffActors();
+        }
+      } else if (action === 'buy-gear') {
+        const g = BY_ID.gear[id];
+        const lvl = g ? state.gear[id] || 0 : 0;
+        const plan = g ? getBulkUpgradePlan(g.baseCost, g.costScale, lvl, buyMultiplier, state.serenity, g.maxLevel) : { canBuy: false };
+        if (g && plan.canBuy) {
+          state.serenity -= plan.cost;
+          state.gear[id] = lvl + plan.count;
+          boughtLevels = plan.count;
+        }
+      } else if (action === 'buy-blessing') {
+        const bl = BY_ID.shardBlessings[id];
+        const lvl = bl ? state.blessings[id] || 0 : 0;
+        const plan = bl ? getBulkUpgradePlan(bl.baseCost, bl.costScale, lvl, buyMultiplier, state.shards || 0, bl.maxLevel) : { canBuy: false };
+        if (bl && plan.canBuy) {
+          state.shards -= plan.cost;
+          state.blessings[id] = lvl + plan.count;
+          boughtLevels = plan.count;
+        }
+      } else if (action === 'unlock-loc') {
+        const loc = BY_ID.locations[id];
+        const idx = DATA.locations.indexOf(loc);
+        const prevOk = idx === 0 || state.unlockedLocations.includes(DATA.locations[idx - 1].id);
+        if (loc && prevOk && !state.unlockedLocations.includes(id) && state.serenity >= loc.cost) {
+          state.serenity -= loc.cost;
+          state.unlockedLocations.push(id);
+          state.locationId = id;
+          boughtLevels = 1;
+        }
+      } else if (action === 'switch-loc') {
+        if (state.unlockedLocations.includes(id)) state.locationId = id;
+      } else if (action === 'upgrade-drink') {
+        const d = BY_ID.drinks[id];
+        const idx = DATA.drinks.indexOf(d);
+        const prevOk = idx === 0 || (state.drinks[DATA.drinks[idx - 1].id] || 0) > 0;
+        const lvl = d ? state.drinks[id] || 0 : 0;
+        if (d && isDrinkAvailableInMenu(d) && prevOk) {
+          if (lvl === 0 && state.starlight >= d.unlockCost) {
+            state.starlight -= d.unlockCost;
+            let gained = 1;
+            if (buyMultiplier !== 1) {
+              const extra = getBulkUpgradePlan(d.upgradeCost, 1.48, 0, buyMultiplier === 'max' ? 'max' : buyMultiplier - 1, state.starlight, null);
+              if (extra.canBuy) {
+                state.starlight -= extra.cost;
+                gained += extra.count;
+              }
+            }
+            state.drinks[id] = gained;
+            state.featuredDrink = id;
+            boughtLevels = gained;
+          } else if (lvl > 0) {
+            const plan = getBulkUpgradePlan(d.upgradeCost, 1.48, lvl - 1, buyMultiplier, state.starlight, null);
+            if (plan.canBuy) {
+              state.starlight -= plan.cost;
+              state.drinks[id] = lvl + plan.count;
+              boughtLevels = plan.count;
+            }
+          }
+        }
+      } else if (action === 'feature-drink') {
+        if ((state.drinks[id] || 0) > 0) state.featuredDrink = id;
+      } else if (action === 'set-strategy') {
+        state.strategy = id;
+      } else if (action === 'ascend') {
+        const gain = Math.floor(Math.sqrt((state.starlight + state.serenity) / 25000));
+        if (gain >= 1) {
+          const keep = {
+            feathers: (state.feathers || 0) + gain,
+            shards: state.shards || 0,
+            totalShardsEarned: state.totalShardsEarned || 0,
+            blessings: Object.assign({}, state.blessings),
+            managerLook: Object.assign({}, state.managerLook),
+            staffLook: JSON.parse(JSON.stringify(state.staffLook))
+          };
+          state = Object.assign(createDefaultState(), keep);
+          clearTransientSimState();
+        }
+      }
+
+      if (boughtLevels > 0) advanceQuestProgress('upgrade', boughtLevels);
+      cachedRates = computeRates();
+      saveGame();
+      updateHud();
+      renderQuestStrip();
       renderActiveTab(true);
     });
-  });
 
-  document.getElementById('btnClearQueue').addEventListener('click', () => {
-    sim.managerActor.queue = [];
-    sim.managerActor._navWaypoints = [];
-    sim.booths.forEach((b) => { if (b.claimedBy === 'manager') b.claimedBy = null; });
-    sim.queueParties.forEach((p) => { if (p.claimedBy === 'manager') p.claimedBy = null; });
-    sim.counterDrinks.forEach((c) => { if (c.claimedBy === 'manager') c.claimedBy = null; });
-  });
+    document.getElementById('studioTargetTabs').addEventListener('click', (evt) => {
+      const btn = evt.target.closest('[data-target]');
+      if (!btn) return;
+      studioTarget = btn.dataset.target;
+      renderStudioControls();
+    });
 
-  document.getElementById('btnManualSave').addEventListener('click', () => saveGame('💾 Saved!'));
-  document.getElementById('btnOpenCreator').addEventListener('click', () => openCreatorModal('manager'));
-  document.getElementById('btnCloseCreator').addEventListener('click', () => {
-    document.getElementById('creatorModal').classList.add('hidden');
-    saveGame();
-    renderActiveTab(true);
-  });
-  document.getElementById('btnDoneCreator').addEventListener('click', () => {
-    document.getElementById('creatorModal').classList.add('hidden');
-    saveGame('👑 Look Saved!');
-    renderActiveTab(true);
-  });
-  document.getElementById('btnClaimOffline').addEventListener('click', () => {
-    document.getElementById('offlineModal').classList.add('hidden');
-    saveGame();
-    updateHud();
-    renderQuestStrip();
-    renderActiveTab(true);
-  });
+    document.getElementById('studioControls').addEventListener('click', (evt) => {
+      const btn = evt.target.closest('[data-field]');
+      if (!btn || btn.disabled || !isCosmeticUnlocked(btn.dataset.val)) return;
+      getStudioLookObj()[btn.dataset.field] = btn.dataset.val;
+      renderStudioControls();
+      updateHud();
+    });
 
-  let resetArmed = false;
-  let resetTimer = null;
-  document.getElementById('btnResetGame').addEventListener('click', (evt) => {
-    const btn = evt.currentTarget;
-    if (!resetArmed) {
-      resetArmed = true;
-      btn.classList.add('confirming');
-      btn.textContent = '⚠️ Confirm Reset?';
-      resetTimer = setTimeout(() => {
-        resetArmed = false;
-        btn.classList.remove('confirming');
-        btn.textContent = '🗑️ Reset';
-      }, 3500);
-      return;
-    }
-    clearTimeout(resetTimer);
-    resetArmed = false;
-    btn.classList.remove('confirming');
-    btn.textContent = '🗑️ Reset';
-    safeStorage.remove(CFG.saveKey);
-    state = createDefaultState();
-    clearTransientSimState();
-    cachedRates = computeRates();
-    saveGame('🔄 Reset Complete');
-    updateHud();
-    renderQuestStrip();
-    renderActiveTab(true);
-  });
+    document.getElementById('studioControls').addEventListener('input', (evt) => {
+      const look = getStudioLookObj();
+      if (evt.target.id === 'inpCharName') {
+        look.name = evt.target.value.trim() || (studioTarget === 'manager' ? 'Celeste' : 'Angel');
+        renderStudioPreview();
+        updateHud();
+      } else if (evt.target.id === 'inpCafeName' && studioTarget === 'manager') {
+        look.cafeName = evt.target.value.trim() || 'Cloud Nine Café';
+        updateHud();
+      }
+    });
 
-  setInterval(() => saveGame(), CFG.autosaveIntervalMs);
-  window.addEventListener('beforeunload', () => saveGame());
+    document.getElementById('studioControls').addEventListener('change', (evt) => {
+      const look = getStudioLookObj();
+      if (evt.target.id === 'selMgrPerk') {
+        look.perk = evt.target.value;
+        cachedRates = computeRates();
+        updateHud();
+      } else if (evt.target.id === 'selStaffRole') {
+        look.role = evt.target.value;
+      }
+    });
+
+    document.getElementById('btnSyncUniforms').addEventListener('click', () => {
+      const color = state.managerLook.outfitColor;
+      DATA.staff.forEach((s) => {
+        state.staffLook[s.id].outfitColor = color;
+      });
+      renderStudioPreview();
+      saveGame('✨ Uniforms Synced!');
+    });
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeTab = btn.dataset.tab;
+        renderActiveTab(true);
+      });
+    });
+
+    document.getElementById('btnClearQueue').addEventListener('click', () => {
+      sim.managerActor.queue = [];
+      sim.managerActor._navWaypoints = [];
+      sim.booths.forEach((b) => { if (b.claimedBy === 'manager') b.claimedBy = null; });
+      sim.queueParties.forEach((p) => { if (p.claimedBy === 'manager') p.claimedBy = null; });
+      sim.counterDrinks.forEach((c) => { if (c.claimedBy === 'manager') c.claimedBy = null; });
+    });
+
+    document.getElementById('btnManualSave').addEventListener('click', () => saveGame('💾 Saved!'));
+    document.getElementById('btnOpenCreator').addEventListener('click', () => openCreatorModal('manager'));
+    document.getElementById('btnCloseCreator').addEventListener('click', () => {
+      document.getElementById('creatorModal').classList.add('hidden');
+      saveGame();
+      renderActiveTab(true);
+    });
+    document.getElementById('btnDoneCreator').addEventListener('click', () => {
+      document.getElementById('creatorModal').classList.add('hidden');
+      saveGame('👑 Look Saved!');
+      renderActiveTab(true);
+    });
+    document.getElementById('btnClaimOffline').addEventListener('click', () => {
+      document.getElementById('offlineModal').classList.add('hidden');
+      saveGame();
+      updateHud();
+      renderQuestStrip();
+      renderActiveTab(true);
+    });
+
+    let resetArmed = false;
+    let resetTimer = null;
+    document.getElementById('btnResetGame').addEventListener('click', (evt) => {
+      const btn = evt.currentTarget;
+      if (!resetArmed) {
+        resetArmed = true;
+        btn.classList.add('confirming');
+        btn.textContent = '⚠️ Confirm Reset?';
+        resetTimer = setTimeout(() => {
+          resetArmed = false;
+          btn.classList.remove('confirming');
+          btn.textContent = '🗑️ Reset';
+        }, 3500);
+        return;
+      }
+      clearTimeout(resetTimer);
+      resetArmed = false;
+      btn.classList.remove('confirming');
+      btn.textContent = '🗑️ Reset';
+      safeStorage.remove(CFG.saveKey);
+      state = createDefaultState();
+      clearTransientSimState();
+      cachedRates = computeRates();
+      saveGame('🔄 Reset Complete');
+      updateHud();
+      renderQuestStrip();
+      renderActiveTab(true);
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // 11. LIGHTWEIGHT MAIN LOOP (BACKGROUND TAB CATCH-UP & UNFOCUSED THROTTLING)
   // ---------------------------------------------------------------------------
   function startGame() {
-    loadGame();
-    initSprites();
-    syncStaffActors();
-    cachedRates = computeRates();
-    spawnParty(false);
-    checkOfflineProgress();
-    updateHud();
-    renderQuestStrip();
-    renderActiveTab(true);
+    try {
+      loadGame();
+      initSprites();
+      syncStaffActors();
+      cachedRates = computeRates();
+      bindDomAndEvents();
+      spawnParty(false);
+      checkOfflineProgress();
+      updateHud();
+      renderQuestStrip();
+      renderActiveTab(true);
 
-    let lastTs = performance.now();
-    let lastRenderTs = lastTs;
-    let hudRefreshAcc = 0;
-    let uiRefreshAcc = 0;
+      setInterval(() => saveGame(), CFG.autosaveIntervalMs);
+      window.addEventListener('beforeunload', () => saveGame());
 
-    document.addEventListener('visibilitychange', () => {
-      const now = performance.now();
-      if (document.hidden) {
-        saveGame();
-        lastTs = now;
-      } else {
-        const elapsedSec = (now - lastTs) / 1000;
-        lastTs = now;
-        if (elapsedSec > 2.0) applyBackgroundElapsed(elapsedSec);
-        updateHud();
-        renderQuestStrip();
-        renderActiveTab(false);
-      }
-    });
+      let lastTs = performance.now();
+      let lastRenderTs = lastTs;
+      let hudRefreshAcc = 0;
+      let uiRefreshAcc = 0;
 
-    function loop(now) {
-      requestAnimationFrame(loop);
-
-      // Zero GPU/DOM work while tab is hidden; wall-clock time is caught up cleanly
-      if (document.hidden) return;
-
-      const rawDt = Math.max(0, (now - lastTs) / 1000);
-      const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
-      const minFrameSec = focused ? 0 : 1 / (CFG.unfocusedFps || 12);
-
-      // Throttle simulation & canvas rendering when browser window is unfocused in background
-      if (!focused && rawDt < minFrameSec) return;
-      lastTs = now;
-
-      try {
-        if (rawDt > 2.0) {
-          applyBackgroundElapsed(rawDt);
+      document.addEventListener('visibilitychange', () => {
+        const now = performance.now();
+        if (document.hidden) {
+          saveGame();
+          lastTs = now;
         } else {
-          let rem = rawDt;
-          while (rem > 0) {
-            const step = Math.min(0.1, rem);
-            stepSimulation(step);
-            rem -= step;
-          }
-        }
-
-        if (focused || now - lastRenderTs >= minFrameSec * 1000) {
-          lastRenderTs = now;
-          renderCafe();
-        }
-
-        hudRefreshAcc += rawDt;
-        if (hudRefreshAcc >= 0.1) {
-          hudRefreshAcc = 0;
+          const elapsedSec = (now - lastTs) / 1000;
+          lastTs = now;
+          if (elapsedSec > 2.0) applyBackgroundElapsed(elapsedSec);
           updateHud();
-        }
-
-        uiRefreshAcc += rawDt;
-        if (uiRefreshAcc >= 0.5) {
-          uiRefreshAcc = 0;
           renderQuestStrip();
           renderActiveTab(false);
         }
-      } catch (err) {
-        console.error('Cloud Nine Café frame error:', err);
-      }
-    }
+      });
 
-    requestAnimationFrame(loop);
+      function loop(now) {
+        requestAnimationFrame(loop);
+
+        // Zero GPU/DOM work while tab is hidden; wall-clock time is caught up cleanly
+        if (document.hidden) return;
+
+        const rawDt = Math.max(0, (now - lastTs) / 1000);
+        const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+        const minFrameSec = focused ? 0 : 1 / (CFG.unfocusedFps || 12);
+
+        // Throttle simulation & canvas rendering when browser window is unfocused in background
+        if (!focused && rawDt < minFrameSec) return;
+        lastTs = now;
+
+        try {
+          if (rawDt > 2.0) {
+            applyBackgroundElapsed(rawDt);
+          } else {
+            let rem = rawDt;
+            while (rem > 0) {
+              const step = Math.min(0.1, rem);
+              stepSimulation(step);
+              rem -= step;
+            }
+          }
+
+          if (focused || now - lastRenderTs >= minFrameSec * 1000) {
+            lastRenderTs = now;
+            renderCafe();
+          }
+
+          hudRefreshAcc += rawDt;
+          if (hudRefreshAcc >= 0.1) {
+            hudRefreshAcc = 0;
+            updateHud();
+          }
+
+          uiRefreshAcc += rawDt;
+          if (uiRefreshAcc >= 0.5) {
+            uiRefreshAcc = 0;
+            renderQuestStrip();
+            renderActiveTab(false);
+          }
+        } catch (err) {
+          console.error('Cloud Nine Café frame error:', err);
+        }
+      }
+
+      requestAnimationFrame(loop);
+    } catch (err) {
+      console.error('Cloud Nine Café boot error:', err);
+      if (window.__showCafeBootError) window.__showCafeBootError(err, 'game.js:startGame');
+    }
   }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', startGame);
   } else {
     startGame();
+  }
+  } catch (err) {
+    console.error('Cloud Nine Café load error:', err);
+    if (window.__showCafeBootError) window.__showCafeBootError(err, 'game.js');
   }
 })();

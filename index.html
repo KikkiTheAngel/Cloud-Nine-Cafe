@@ -154,14 +154,20 @@
   </div>
 
   <script>
-    window.addEventListener('error', function (e) {
+    window.__showCafeBootError = function (err, source) {
       var banner = document.getElementById('bootErrorBanner');
       var text = document.getElementById('bootErrorText');
       if (banner && text) {
         banner.style.display = 'block';
-        text.textContent = (e && e.message ? e.message : 'Script load error') +
-          (e && e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '');
+        var msg = err && err.message ? err.message : String(err || 'Unknown startup error');
+        var loc = source ? ' [' + source + ']' : '';
+        text.textContent = msg + loc;
       }
+    };
+    window.addEventListener('error', function (e) {
+      var msg = e && e.message ? e.message : 'Script load error';
+      var src = e && e.filename ? e.filename.split('/').pop() + ':' + e.lineno : '';
+      window.__showCafeBootError(msg, src);
     });
   </script>
   <script src="./js/config.js"></script>
