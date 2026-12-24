@@ -216,16 +216,72 @@
     if (!raw) return;
     try {
       const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
       const base = createDefaultState();
       state = Object.assign(base, parsed);
-      ['machines', 'boothLevels', 'furniture', 'staff', 'gear', 'drinks', 'blessings', 'managerLook'].forEach((k) => {
-        state[k] = Object.assign(base[k], parsed[k] || {});
+
+      // Sanitize numeric fields so null/NaN in legacy saves never corrupt math
+      const numDefaults = {
+        starlight: 25,
+        serenity: 10,
+        shards: 0,
+        totalShardsEarned: 0,
+        feathers: 0,
+        totalServed: 0,
+        questsCompleted: 0,
+        questSeed: 3,
+        pastryStock: 3,
+        ovenBatches: 0,
+        ovenTimer: 0,
+        lastSavedAt: Date.now()
+      };
+      Object.keys(numDefaults).forEach((k) => {
+        const v = Number(state[k]);
+        state[k] = Number.isFinite(v) && v >= 0 ? v : numDefaults[k];
       });
+
+      // Validate unlockedLocations & active locationId
+      if (!Array.isArray(state.unlockedLocations) || state.unlockedLocations.length === 0) {
+        state.unlockedLocations = ['patio'];
+      } else if (!state.unlockedLocations.includes('patio')) {
+        state.unlockedLocations.unshift('patio');
+      }
+      if (!BY_ID.locations[state.locationId]) {
+        state.locationId = 'patio';
+      }
+
+      ['machines', 'boothLevels', 'furniture', 'staff', 'gear', 'drinks', 'blessings', 'managerLook'].forEach((k) => {
+        const srcObj = parsed[k] && typeof parsed[k] === 'object' ? parsed[k] : {};
+        state[k] = Object.assign(base[k], srcObj);
+      });
+
+      // Migrate legacy `furniture.booths` save if `boothLevels` was absent
+      if (!parsed.boothLevels && parsed.furniture && typeof parsed.furniture.booths === 'number') {
+        const legacyCount = Math.min(6, 2 + parsed.furniture.booths);
+        DATA.boothUpgrades.forEach((b, idx) => {
+          state.boothLevels[b.id] = idx < legacyCount ? 1 : 0;
+        });
+      }
+
+      // Validate all 3 active Shift Quests
       if (!Array.isArray(state.quests) || state.quests.length !== 3) {
         state.quests = base.quests;
+      } else {
+        state.quests = state.quests.map((q, idx) => {
+          if (!q || typeof q !== 'object' || typeof q.type !== 'string' || !Number.isFinite(q.target) || q.target <= 0) {
+            return base.quests[idx];
+          }
+          q.progress = Number.isFinite(q.progress) && q.progress >= 0 ? Math.min(q.target, q.progress) : 0;
+          return q;
+        });
+      }
+
+      if (!state.staffLook || typeof state.staffLook !== 'object') {
+        state.staffLook = base.staffLook;
       }
       DATA.staff.forEach((s) => {
-        state.staffLook[s.id] = Object.assign(base.staffLook[s.id], (parsed.staffLook && parsed.staffLook[s.id]) || {});
+        const savedLook = parsed.staffLook && typeof parsed.staffLook[s.id] === 'object' ? parsed.staffLook[s.id] : {};
+        state.staffLook[s.id] = Object.assign(base.staffLook[s.id], savedLook);
       });
     } catch (_) {
       state = createDefaultState();
@@ -1743,7 +1799,30 @@
   // 7. INITIALIZE 2.5D RENDERER
   // ---------------------------------------------------------------------------
   const canvas = document.getElementById('cafeCanvas');
-  const renderer = window.CafeRenderer.createRenderer(canvas, {
+  const rendererFactory =
+    window.CafeRenderer && typeof window.CafeRenderer.createRenderer === 'function'
+      ? window.CafeRenderer
+      : {
+          createRenderer(c) {
+            const fallbackCtx = c.getContext('2d');
+            return {
+              drawChibiCharacter() {},
+              renderScene(st) {
+                fallbackCtx.fillStyle = '#f3e8ff';
+                fallbackCtx.fillRect(0, 0, c.width, c.height);
+                fallbackCtx.fillStyle = '#4c1d95';
+                fallbackCtx.font = 'bold 16px sans-serif';
+                fallbackCtx.textAlign = 'center';
+                fallbackCtx.fillText(
+                  `☕ ${st.managerLook.cafeName || 'Cloud Nine Café'} — Upload js/renderer.js for 2.5D Stage`,
+                  c.width / 2,
+                  c.height / 2
+                );
+              }
+            };
+          }
+        };
+  const renderer = rendererFactory.createRenderer(canvas, {
     DATA,
     COUNTER_SLOTS,
     DISHTUB_POS,
@@ -2731,83 +2810,91 @@
   // ---------------------------------------------------------------------------
   // 11. LIGHTWEIGHT MAIN LOOP (BACKGROUND TAB CATCH-UP & UNFOCUSED THROTTLING)
   // ---------------------------------------------------------------------------
-  loadGame();
-  initSprites();
-  syncStaffActors();
-  cachedRates = computeRates();
-  spawnParty(false);
-  checkOfflineProgress();
-  updateHud();
-  renderQuestStrip();
-  renderActiveTab(true);
+  function startGame() {
+    loadGame();
+    initSprites();
+    syncStaffActors();
+    cachedRates = computeRates();
+    spawnParty(false);
+    checkOfflineProgress();
+    updateHud();
+    renderQuestStrip();
+    renderActiveTab(true);
 
-  let lastTs = performance.now();
-  let lastRenderTs = lastTs;
-  let hudRefreshAcc = 0;
-  let uiRefreshAcc = 0;
+    let lastTs = performance.now();
+    let lastRenderTs = lastTs;
+    let hudRefreshAcc = 0;
+    let uiRefreshAcc = 0;
 
-  document.addEventListener('visibilitychange', () => {
-    const now = performance.now();
-    if (document.hidden) {
-      saveGame();
-      lastTs = now;
-    } else {
-      const elapsedSec = (now - lastTs) / 1000;
-      lastTs = now;
-      if (elapsedSec > 2.0) applyBackgroundElapsed(elapsedSec);
-      updateHud();
-      renderQuestStrip();
-      renderActiveTab(false);
-    }
-  });
-
-  function loop(now) {
-    requestAnimationFrame(loop);
-
-    // Zero GPU/DOM work while tab is hidden; wall-clock time is caught up cleanly
-    if (document.hidden) return;
-
-    const rawDt = Math.max(0, (now - lastTs) / 1000);
-    const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
-    const minFrameSec = focused ? 0 : 1 / (CFG.unfocusedFps || 12);
-
-    // Throttle simulation & canvas rendering when browser window is unfocused in background
-    if (!focused && rawDt < minFrameSec) return;
-    lastTs = now;
-
-    try {
-      if (rawDt > 2.0) {
-        applyBackgroundElapsed(rawDt);
+    document.addEventListener('visibilitychange', () => {
+      const now = performance.now();
+      if (document.hidden) {
+        saveGame();
+        lastTs = now;
       } else {
-        let rem = rawDt;
-        while (rem > 0) {
-          const step = Math.min(0.1, rem);
-          stepSimulation(step);
-          rem -= step;
-        }
-      }
-
-      if (focused || now - lastRenderTs >= minFrameSec * 1000) {
-        lastRenderTs = now;
-        renderCafe();
-      }
-
-      hudRefreshAcc += rawDt;
-      if (hudRefreshAcc >= 0.1) {
-        hudRefreshAcc = 0;
+        const elapsedSec = (now - lastTs) / 1000;
+        lastTs = now;
+        if (elapsedSec > 2.0) applyBackgroundElapsed(elapsedSec);
         updateHud();
-      }
-
-      uiRefreshAcc += rawDt;
-      if (uiRefreshAcc >= 0.5) {
-        uiRefreshAcc = 0;
         renderQuestStrip();
         renderActiveTab(false);
       }
-    } catch (err) {
-      console.error('Cloud Nine Café frame error:', err);
+    });
+
+    function loop(now) {
+      requestAnimationFrame(loop);
+
+      // Zero GPU/DOM work while tab is hidden; wall-clock time is caught up cleanly
+      if (document.hidden) return;
+
+      const rawDt = Math.max(0, (now - lastTs) / 1000);
+      const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+      const minFrameSec = focused ? 0 : 1 / (CFG.unfocusedFps || 12);
+
+      // Throttle simulation & canvas rendering when browser window is unfocused in background
+      if (!focused && rawDt < minFrameSec) return;
+      lastTs = now;
+
+      try {
+        if (rawDt > 2.0) {
+          applyBackgroundElapsed(rawDt);
+        } else {
+          let rem = rawDt;
+          while (rem > 0) {
+            const step = Math.min(0.1, rem);
+            stepSimulation(step);
+            rem -= step;
+          }
+        }
+
+        if (focused || now - lastRenderTs >= minFrameSec * 1000) {
+          lastRenderTs = now;
+          renderCafe();
+        }
+
+        hudRefreshAcc += rawDt;
+        if (hudRefreshAcc >= 0.1) {
+          hudRefreshAcc = 0;
+          updateHud();
+        }
+
+        uiRefreshAcc += rawDt;
+        if (uiRefreshAcc >= 0.5) {
+          uiRefreshAcc = 0;
+          renderQuestStrip();
+          renderActiveTab(false);
+        }
+      } catch (err) {
+        console.error('Cloud Nine Café frame error:', err);
+      }
     }
+
+    requestAnimationFrame(loop);
   }
 
-  requestAnimationFrame(loop);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startGame);
+  } else {
+    startGame();
+  }
 })();

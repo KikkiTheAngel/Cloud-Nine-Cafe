@@ -148,6 +148,22 @@
     </div>
   </div>
 
+  <!-- Startup Diagnostic Banner (only shown if a script or file fails to load) -->
+  <div id="bootErrorBanner" style="display:none;max-width:860px;margin:12px auto;padding:12px 16px;border-radius:12px;background:#fef2f2;border:2px solid #ef4444;color:#991b1b;font-family:system-ui,sans-serif;font-size:14px;">
+    <strong>⚠️ Cloud Nine Café Startup Notice:</strong> <span id="bootErrorText"></span>
+  </div>
+
+  <script>
+    window.addEventListener('error', function (e) {
+      var banner = document.getElementById('bootErrorBanner');
+      var text = document.getElementById('bootErrorText');
+      if (banner && text) {
+        banner.style.display = 'block';
+        text.textContent = (e && e.message ? e.message : 'Script load error') +
+          (e && e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '');
+      }
+    });
+  </script>
   <script src="./js/config.js"></script>
   <script src="./js/renderer.js"></script>
   <script src="./js/game.js"></script>

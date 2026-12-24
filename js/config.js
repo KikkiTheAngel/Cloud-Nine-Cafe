@@ -10,7 +10,7 @@
  */
 
 window.MASTER_CONFIG = {
-  version: '2.1.0-adaptive-pacing',
+  version: '2.1.1-bulletproof-boot',
   saveKey: 'cloudNineCafe_master_v1',
   autosaveIntervalMs: 900000, // 15 minutes (15 * 60 * 1000 ms)
   maxOfflineSeconds: 86400,   // 24 hours offline/background idle cap

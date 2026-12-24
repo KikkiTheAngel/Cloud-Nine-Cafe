@@ -30,9 +30,39 @@
     return out;
   }
 
-  function fillRoundRect(ctx, x, y, w, h, r, fill, stroke, lineWidth) {
+  function roundRectPath(ctx, x, y, w, h, r) {
+    const radii = Array.isArray(r) ? r : [r || 0, r || 0, r || 0, r || 0];
+    const maxR = Math.max(0, Math.min(Math.abs(w) / 2, Math.abs(h) / 2));
+    const tl = Math.min(maxR, Math.max(0, radii[0] || 0));
+    const tr = Math.min(maxR, Math.max(0, radii[1] !== undefined ? radii[1] : tl));
+    const br = Math.min(maxR, Math.max(0, radii[2] !== undefined ? radii[2] : tl));
+    const bl = Math.min(maxR, Math.max(0, radii[3] !== undefined ? radii[3] : tr));
+
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
+    ctx.moveTo(x + tl, y);
+    ctx.lineTo(x + w - tr, y);
+    if (tr > 0) ctx.arcTo(x + w, y, x + w, y + tr, tr);
+    else ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w, y + h - br);
+    if (br > 0) ctx.arcTo(x + w, y + h, x + w - br, y + h, br);
+    else ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x + bl, y + h);
+    if (bl > 0) ctx.arcTo(x, y + h, x, y + h - bl, bl);
+    else ctx.lineTo(x, y + h);
+    ctx.lineTo(x, y + tl);
+    if (tl > 0) ctx.arcTo(x, y, x + tl, y, tl);
+    else ctx.lineTo(x, y);
+    ctx.closePath();
+  }
+
+  if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
+    CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+      roundRectPath(this, x, y, w, h, r);
+    };
+  }
+
+  function fillRoundRect(ctx, x, y, w, h, r, fill, stroke, lineWidth) {
+    roundRectPath(ctx, x, y, w, h, r);
     if (fill) {
       ctx.fillStyle = fill;
       ctx.fill();
