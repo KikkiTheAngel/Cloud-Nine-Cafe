@@ -10,7 +10,8 @@
  */
 
 window.MASTER_CONFIG = {
-  version: '2.3.0-portable-saves',
+  version: '2.5.0-live-update-alert',
+  liveUrl: 'https://kikkitheangel.github.io/Cloud-Nine-Cafe/',
   saveKey: 'cloudNineCafe_master_v1',
   autosaveIntervalMs: 900000, // 15 minutes (15 * 60 * 1000 ms)
   maxOfflineSeconds: 86400,   // 24 hours offline/background idle cap

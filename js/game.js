@@ -1275,11 +1275,13 @@
     if (!rect.width || !rect.height) return;
     const mx = (evt.clientX - rect.left) * (canvas.width / rect.width);
     const my = (evt.clientY - rect.top) * (canvas.height / rect.height);
+    // Generous touch slop when canvas scales down on mobile / cover displays
+    const touchPad = rect.width < 620 ? 14 : 0;
 
     // 1. Golden Feather Wisps
     for (let i = 0; i < sim.wisps.length; i++) {
       const w = sim.wisps[i];
-      if (Math.hypot(mx - w.x, my - w.y) <= 28) {
+      if (Math.hypot(mx - w.x, my - w.y) <= 28 + touchPad) {
         const safePt = sanitizeTargetPoint(w.x, w.y);
         enqueueManagerTask({ type: 'wisp', targetId: w.id, x: safePt.x, y: safePt.y, label: 'Catch Wisp' });
         return;
@@ -1296,7 +1298,7 @@
     const clickedRegister = mx >= 18 && mx <= 118 && my >= 162 && my <= 235;
     if (sim.queueParties.length > 0) {
       const frontParty = sim.queueParties[0];
-      if ((Math.abs(mx - frontParty.x) <= 44 && Math.abs(my - (frontParty.y + 8)) <= 44) || clickedRegister) {
+      if ((Math.abs(mx - frontParty.x) <= 44 + touchPad && Math.abs(my - (frontParty.y + 8)) <= 44 + touchPad) || clickedRegister) {
         if (frontParty.claimedBy && frontParty.claimedBy !== 'manager') {
           addPopup(frontParty.x, frontParty.y - 24, 'Staff Angel taking order!', '#8b5cf6');
           return;
@@ -1330,7 +1332,7 @@
     // 4. Prepared Drinks on Backwall Coasters
     for (let i = 0; i < sim.counterDrinks.length; i++) {
       const cd = sim.counterDrinks[i];
-      if (Math.hypot(mx - cd.x, my - cd.y) <= 22) {
+      if (Math.hypot(mx - cd.x, my - cd.y) <= 22 + touchPad) {
         if (cd.claimedBy && cd.claimedBy !== 'manager') {
           addPopup(cd.x, cd.y - 20, 'Staff Angel delivering!', '#8b5cf6');
           return;
@@ -2689,6 +2691,36 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 10B. LIVE VERSION UPDATE CHECKER (POLLS ./version.json)
+  // ---------------------------------------------------------------------------
+  let dismissedRemoteVersion = null;
+  let updateCheckInFlight = false;
+
+  async function checkForRemoteUpdate() {
+    if (updateCheckInFlight || typeof fetch !== 'function') return;
+    if (window.location && window.location.protocol === 'file:') return;
+    updateCheckInFlight = true;
+    try {
+      const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const info = await res.json();
+      if (!info || typeof info.version !== 'string') return;
+      if (info.version !== CFG.version && info.version !== dismissedRemoteVersion) {
+        const banner = document.getElementById('updateBanner');
+        const titleEl = document.getElementById('updateBannerTitle');
+        const notesEl = document.getElementById('updateBannerNotes');
+        if (titleEl) titleEl.textContent = `Update ${info.version} is now live!`;
+        if (notesEl && info.notes) notesEl.textContent = `${info.notes} — save and refresh to apply.`;
+        if (banner) banner.classList.remove('hidden');
+      }
+    } catch (_) {
+      // Fail silently when offline or in restricted sandboxes
+    } finally {
+      updateCheckInFlight = false;
+    }
+  }
+
   function bindDomAndEvents() {
     canvas = document.getElementById('cafeCanvas');
     previewCanvas = document.getElementById('previewCanvas');
@@ -3129,7 +3161,61 @@
       renderActiveTab(true);
     });
 
+    // Mobile & Foldable View Switcher + Orientation / Hinge Change Redraw
+    const mobileViewBar = document.getElementById('mobileViewBar');
+    const workspaceRoot = document.getElementById('workspaceRoot');
+    if (mobileViewBar && workspaceRoot) {
+      mobileViewBar.addEventListener('click', (evt) => {
+        const btn = evt.target.closest('[data-mview]');
+        if (!btn) return;
+        const mode = btn.dataset.mview;
+        workspaceRoot.dataset.mview = mode;
+        mobileViewBar.querySelectorAll('.mobile-view-btn').forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        renderCafe();
+      });
+    }
 
+    const handleViewportChange = () => {
+      renderCafe();
+    };
+    window.addEventListener('resize', handleViewportChange, { passive: true });
+    window.addEventListener('orientationchange', handleViewportChange, { passive: true });
+
+    // Direct Live GitHub Pages button & Update Banner controls
+    const btnLiveSite = document.getElementById('btnLiveSite');
+    if (btnLiveSite && CFG.liveUrl) {
+      btnLiveSite.href = CFG.liveUrl;
+      const onLiveOrigin =
+        window.location &&
+        window.location.origin === 'https://kikkitheangel.github.io' &&
+        window.location.pathname.toLowerCase().indexOf('/cloud-nine-cafe') === 0;
+      if (onLiveOrigin) {
+        btnLiveSite.target = '_self';
+        btnLiveSite.title = 'You are playing on the official live GitHub Pages site';
+      }
+    }
+
+    const btnUpdateRefresh = document.getElementById('btnUpdateRefresh');
+    const btnUpdateDismiss = document.getElementById('btnUpdateDismiss');
+    if (btnUpdateRefresh) {
+      btnUpdateRefresh.addEventListener('click', () => {
+        saveGame('💾 Saving...');
+        const base = window.location.href.split('#')[0].split('?')[0];
+        window.location.replace(`${base}?refresh=${Date.now()}`);
+      });
+    }
+    if (btnUpdateDismiss) {
+      btnUpdateDismiss.addEventListener('click', () => {
+        const titleEl = document.getElementById('updateBannerTitle');
+        if (titleEl) dismissedRemoteVersion = titleEl.textContent;
+        const banner = document.getElementById('updateBanner');
+        if (banner) banner.classList.add('hidden');
+      });
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -3149,6 +3235,8 @@
       renderActiveTab(true);
 
       setInterval(() => saveGame(), CFG.autosaveIntervalMs);
+      setInterval(() => checkForRemoteUpdate(), 300000); // Check every 5 minutes
+      setTimeout(() => checkForRemoteUpdate(), 4000);
       window.addEventListener('beforeunload', () => saveGame());
 
       let lastTs = performance.now();
@@ -3168,6 +3256,7 @@
           updateHud();
           renderQuestStrip();
           renderActiveTab(false);
+          checkForRemoteUpdate();
         }
       });
 

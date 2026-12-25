@@ -2,9 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f472b6" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Cloud Nine Café" />
+  <link rel="manifest" href="./manifest.webmanifest?v=2.5.0" />
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./assets/icon.svg" />
   <title>Cloud Nine Café — Angel Idle &amp; Bakery Management</title>
-  <link rel="stylesheet" href="./css/styles.css?v=2.3.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=2.5.0" />
 </head>
 <body>
   <div id="app">
@@ -52,10 +59,26 @@
           </div>
           <input type="file" id="inpImportSave" accept=".json,application/json" hidden />
         </div>
+        <a class="btn-header live-link" id="btnLiveSite" href="https://kikkitheangel.github.io/Cloud-Nine-Cafe/" target="_blank" rel="noopener noreferrer" title="Open the official live GitHub Pages site">🌐 Live Site</a>
         <button class="btn-header primary" id="btnOpenCreator" title="Customize your Manager and Staff Angels">👑 Manager</button>
         <button class="btn-header" id="btnOpenHelp" title="Open the game mechanics &amp; help guide">❓ Help</button>
       </div>
     </header>
+
+    <!-- Non-Intrusive Remote Update Notification Banner -->
+    <div class="update-banner hidden" id="updateBanner" role="status" aria-live="polite">
+      <div class="update-content">
+        <span class="update-badge">✨ New Update</span>
+        <div>
+          <strong id="updateBannerTitle">A newer version of Cloud Nine Café is live!</strong>
+          <p id="updateBannerNotes">Save and refresh to load the latest features and fixes.</p>
+        </div>
+      </div>
+      <div class="update-actions">
+        <button class="btn-update-refresh" id="btnUpdateRefresh">Save &amp; Refresh ✨</button>
+        <button class="btn-update-dismiss" id="btnUpdateDismiss" title="Dismiss for now">Later</button>
+      </div>
+    </div>
 
     <!-- Contextual First-Instance Tutorial Banner (shown only once per unlocked feature) -->
     <div class="tutorial-banner hidden" id="tutorialBanner" role="region" aria-label="Tutorial Guide">
@@ -72,8 +95,15 @@
       </div>
     </div>
 
+    <!-- Compact Mobile View Switcher (visible on narrow portrait / cover screens) -->
+    <div class="mobile-view-bar" id="mobileViewBar" role="tablist" aria-label="Mobile View Switcher">
+      <button class="mobile-view-btn active" data-mview="both" role="tab" aria-selected="true">✨ Split</button>
+      <button class="mobile-view-btn" data-mview="floor" role="tab" aria-selected="false">☕ Café Floor</button>
+      <button class="mobile-view-btn" data-mview="panel" role="tab" aria-selected="false">📋 Upgrades</button>
+    </div>
+
     <!-- Main Workspace: Bakery & Diner Floor + Management Panel -->
-    <main class="workspace">
+    <main class="workspace" id="workspaceRoot">
       <!-- Left: 2.5D Bakery & Café Canvas -->
       <section class="stage-card">
         <div class="stage-hud">
@@ -239,8 +269,8 @@
       window.__showCafeBootError(msg, src);
     });
   </script>
-  <script src="./js/config.js?v=2.3.0"></script>
-  <script src="./js/renderer.js?v=2.3.0"></script>
-  <script src="./js/game.js?v=2.3.0"></script>
+  <script src="./js/config.js?v=2.5.0"></script>
+  <script src="./js/renderer.js?v=2.5.0"></script>
+  <script src="./js/game.js?v=2.5.0"></script>
 </body>
 </html>

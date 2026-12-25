@@ -1,0 +1,19 @@
+{
+  "name": "Cloud Nine Caf\u00e9",
+  "short_name": "Cloud Nine",
+  "description": "A cozy angel-themed incremental idle & 2.5D bakery-caf\u00e9 management browser game.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f7f2ff",
+  "theme_color": "#f472b6",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
