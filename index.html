@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cloud Nine Café — Angel Idle &amp; Bakery Management</title>
-  <link rel="stylesheet" href="./css/styles.css?v=2.2.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=2.3.0" />
 </head>
 <body>
   <div id="app">
@@ -41,10 +41,19 @@
 
       <div class="header-actions">
         <span class="save-badge" id="saveStatus" title="Autosaves every 15 minutes and when closing tab">☁️ Autosaved</span>
-        <button class="btn-header" id="btnManualSave" title="Force save progress now">💾 Save</button>
+        <div class="save-menu-wrap" id="saveMenuWrap">
+          <button class="btn-header" id="btnSaveMenu" aria-haspopup="true" aria-expanded="false" title="Save, Export, Import, or Reset progress">💾 Save ▾</button>
+          <div class="save-dropdown hidden" id="saveDropdown" role="menu">
+            <button class="save-drop-item" id="btnManualSave" role="menuitem">💾 Save Now</button>
+            <button class="save-drop-item" id="btnExportSave" role="menuitem">📤 Export Save (.json)</button>
+            <button class="save-drop-item" id="btnImportSave" role="menuitem">📥 Import Save (.json)</button>
+            <hr class="save-drop-sep" />
+            <button class="save-drop-item danger" id="btnResetGame" role="menuitem">🗑️ Reset Progress</button>
+          </div>
+          <input type="file" id="inpImportSave" accept=".json,application/json" hidden />
+        </div>
         <button class="btn-header primary" id="btnOpenCreator" title="Customize your Manager and Staff Angels">👑 Manager</button>
         <button class="btn-header" id="btnOpenHelp" title="Open the game mechanics &amp; help guide">❓ Help</button>
-        <button class="btn-header danger" id="btnResetGame" title="Reset progress (click twice to confirm)">🗑️ Reset</button>
       </div>
     </header>
 
@@ -230,8 +239,8 @@
       window.__showCafeBootError(msg, src);
     });
   </script>
-  <script src="./js/config.js?v=2.2.0"></script>
-  <script src="./js/renderer.js?v=2.2.0"></script>
-  <script src="./js/game.js?v=2.2.0"></script>
+  <script src="./js/config.js?v=2.3.0"></script>
+  <script src="./js/renderer.js?v=2.3.0"></script>
+  <script src="./js/game.js?v=2.3.0"></script>
 </body>
 </html>

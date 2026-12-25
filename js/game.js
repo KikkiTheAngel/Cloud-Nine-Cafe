@@ -40,6 +40,8 @@
   const safeStorage = (() => {
     const memoryStore = Object.create(null);
     let localAvail = false;
+    let sessionAvail = false;
+
     try {
       const ls = window['local' + 'Storage'];
       ls.setItem('__c9_probe__', '1');
@@ -47,7 +49,48 @@
       localAvail = true;
     } catch (_) {}
 
+    try {
+      const ss = window['session' + 'Storage'];
+      ss.setItem('__c9_probe__', '1');
+      ss.removeItem('__c9_probe__');
+      sessionAvail = true;
+    } catch (_) {}
+
+    function readCookie(key) {
+      try {
+        const prefix = encodeURIComponent(key) + '=';
+        const parts = document.cookie ? document.cookie.split(';') : [];
+        for (let i = 0; i < parts.length; i++) {
+          const item = parts[i].trim();
+          if (item.indexOf(prefix) === 0) {
+            return decodeURIComponent(item.slice(prefix.length));
+          }
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    function writeCookie(key, val) {
+      try {
+        if (key !== CFG.saveKey) return;
+        const encoded = encodeURIComponent(val);
+        if (encoded.length > 3500) return;
+        document.cookie = `${encodeURIComponent(key)}=${encoded}; max-age=31536000; path=/; SameSite=Lax`;
+      } catch (_) {}
+    }
+
+    function clearCookie(key) {
+      try {
+        document.cookie = `${encodeURIComponent(key)}=; max-age=0; path=/; SameSite=Lax`;
+      } catch (_) {}
+    }
+
     return {
+      backend() {
+        if (localAvail) return 'localStorage';
+        if (sessionAvail) return 'sessionStorage';
+        return 'memory';
+      },
       get(key) {
         if (localAvail) {
           try {
@@ -55,19 +98,32 @@
             if (v !== null) return v;
           } catch (_) {}
         }
+        if (sessionAvail) {
+          try {
+            const v = window['session' + 'Storage'].getItem(key);
+            if (v !== null) return v;
+          } catch (_) {}
+        }
         try {
           if (window.name && window.name.startsWith('C9SAVE:')) {
             const parsed = JSON.parse(window.name.slice(7));
-            if (parsed && parsed[key]) return parsed[key];
+            if (parsed && parsed[key] !== undefined) return parsed[key];
           }
         } catch (_) {}
-        return memoryStore[key] || null;
+        const cookieVal = readCookie(key);
+        if (cookieVal !== null) return cookieVal;
+        return Object.prototype.hasOwnProperty.call(memoryStore, key) ? memoryStore[key] : null;
       },
       set(key, val) {
         memoryStore[key] = val;
         if (localAvail) {
           try {
             window['local' + 'Storage'].setItem(key, val);
+          } catch (_) {}
+        }
+        if (sessionAvail) {
+          try {
+            window['session' + 'Storage'].setItem(key, val);
           } catch (_) {}
         }
         try {
@@ -78,6 +134,7 @@
           existing[key] = val;
           window.name = 'C9SAVE:' + JSON.stringify(existing);
         } catch (_) {}
+        writeCookie(key, val);
       },
       remove(key) {
         delete memoryStore[key];
@@ -86,9 +143,19 @@
             window['local' + 'Storage'].removeItem(key);
           } catch (_) {}
         }
+        if (sessionAvail) {
+          try {
+            window['session' + 'Storage'].removeItem(key);
+          } catch (_) {}
+        }
         try {
-          window.name = '';
+          if (window.name && window.name.startsWith('C9SAVE:')) {
+            const existing = JSON.parse(window.name.slice(7)) || {};
+            delete existing[key];
+            window.name = Object.keys(existing).length ? 'C9SAVE:' + JSON.stringify(existing) : '';
+          }
         } catch (_) {}
+        clearCookie(key);
       }
     };
   })();
@@ -293,18 +360,73 @@
     }
   }
 
+  function exportSaveFile() {
+    saveGame();
+    const payload = safeStorage.get(CFG.saveKey) || JSON.stringify(state, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateTag = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `cloud-nine-cafe-save-${dateTag}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveGame('📤 Exported!');
+  }
+
+  function importSaveFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result || '').trim();
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Invalid save format');
+        }
+        // Validate recognizable save structure
+        if (!('starlight' in parsed) && !('machines' in parsed) && !('managerLook' in parsed)) {
+          throw new Error('Not a Cloud Nine Café save file');
+        }
+        safeStorage.set(CFG.saveKey, JSON.stringify(parsed));
+        loadGame();
+        clearTransientSimState();
+        syncStaffActors();
+        cachedRates = computeRates();
+        saveGame('📥 Save Imported!');
+        updateHud();
+        renderQuestStrip();
+        renderActiveTab(true);
+        renderTutorialBanner();
+      } catch (err) {
+        saveGame('⚠️ Invalid Save File');
+        console.error('Import save failed:', err);
+      }
+    };
+    reader.readAsText(file);
+  }
+
   let saveFlashTimer = null;
   function saveGame(flashLabel) {
     state.lastSavedAt = Date.now();
     safeStorage.set(CFG.saveKey, JSON.stringify(state));
     const badge = document.getElementById('saveStatus');
-    if (badge && flashLabel) {
-      badge.textContent = flashLabel;
-      clearTimeout(saveFlashTimer);
-      saveFlashTimer = setTimeout(() => {
-        badge.textContent = '☁️ Autosaved';
-      }, 1600);
+    const backend = safeStorage.backend();
+    const defaultLabel = backend === 'localStorage' ? '☁️ Autosaved' : `⚠️ ${backend} only`;
+    if (badge) {
+      if (flashLabel) {
+        badge.textContent = flashLabel;
+        clearTimeout(saveFlashTimer);
+        saveFlashTimer = setTimeout(() => {
+          badge.textContent = defaultLabel;
+        }, 1800);
+      } else if (!saveFlashTimer) {
+        badge.textContent = defaultLabel;
+      }
     }
+
   }
 
   // ---------------------------------------------------------------------------
@@ -2899,7 +3021,52 @@
       sim.counterDrinks.forEach((c) => { if (c.claimedBy === 'manager') c.claimedBy = null; });
     });
 
-    document.getElementById('btnManualSave').addEventListener('click', () => saveGame('💾 Saved!'));
+    const saveDropdown = document.getElementById('saveDropdown');
+    const btnSaveMenu = document.getElementById('btnSaveMenu');
+    const inpImportSave = document.getElementById('inpImportSave');
+
+    function closeSaveDropdown() {
+      if (saveDropdown) saveDropdown.classList.add('hidden');
+      if (btnSaveMenu) btnSaveMenu.setAttribute('aria-expanded', 'false');
+    }
+
+    if (btnSaveMenu && saveDropdown) {
+      btnSaveMenu.addEventListener('click', (evt) => {
+        evt.stopPropagation();
+        const isOpen = !saveDropdown.classList.contains('hidden');
+        if (isOpen) {
+          closeSaveDropdown();
+        } else {
+          saveDropdown.classList.remove('hidden');
+          btnSaveMenu.setAttribute('aria-expanded', 'true');
+        }
+      });
+      document.addEventListener('click', (evt) => {
+        if (!evt.target.closest('#saveMenuWrap')) closeSaveDropdown();
+      });
+    }
+
+    document.getElementById('btnManualSave').addEventListener('click', () => {
+      saveGame('💾 Saved!');
+      closeSaveDropdown();
+    });
+    document.getElementById('btnExportSave').addEventListener('click', () => {
+      exportSaveFile();
+      closeSaveDropdown();
+    });
+    document.getElementById('btnImportSave').addEventListener('click', () => {
+      closeSaveDropdown();
+      if (inpImportSave) {
+        inpImportSave.value = '';
+        inpImportSave.click();
+      }
+    });
+    if (inpImportSave) {
+      inpImportSave.addEventListener('change', (evt) => {
+        const file = evt.target.files && evt.target.files[0];
+        if (file) importSaveFile(file);
+      });
+    }
     document.getElementById('btnOpenCreator').addEventListener('click', () => openCreatorModal('manager'));
     document.getElementById('btnOpenHelp').addEventListener('click', openHelpModal);
     document.getElementById('btnCloseHelp').addEventListener('click', closeHelpModal);
@@ -2942,14 +3109,15 @@
         resetTimer = setTimeout(() => {
           resetArmed = false;
           btn.classList.remove('confirming');
-          btn.textContent = '🗑️ Reset';
+          btn.textContent = '🗑️ Reset Progress';
         }, 3500);
         return;
       }
       clearTimeout(resetTimer);
       resetArmed = false;
       btn.classList.remove('confirming');
-      btn.textContent = '🗑️ Reset';
+      btn.textContent = '🗑️ Reset Progress';
+      closeSaveDropdown();
       safeStorage.remove(CFG.saveKey);
       safeStorage.remove(TUTORIAL_GLOBAL_KEY);
       state = createDefaultState();
@@ -2960,6 +3128,8 @@
       renderQuestStrip();
       renderActiveTab(true);
     });
+
+
   }
 
   // ---------------------------------------------------------------------------
