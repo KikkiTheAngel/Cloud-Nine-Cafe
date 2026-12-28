@@ -1,5 +1,8 @@
 # ☕ Cloud Nine Café
 
-A cozy angel-themed incremental idle & 2.5D bakery-café management browser game.
-
+Run your own cafe, from the comfort of your browser!
+<br>
+<sup>*In Development. All Features and Gameplay Subject to Change*</sup>
+<br>
+<br>
 [![Play Now!](./assets/play-now-button.svg)](https://kikkitheangel.github.io/Cloud-Nine-Cafe/)
